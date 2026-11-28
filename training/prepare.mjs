@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Check the datasets and write training triplets for train.py.
+ * Check the datasets and write training rows for train.py: one per query,
+ * with every other element on its page as a candidate wrong answer.
  *
  *   npm run build && node training/prepare.mjs [--train FILE] [--eval FILE] [--out FILE]
  *
@@ -12,14 +13,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { loadPages, queryTexts, sharedSites, toTriplets, validatePages } from "./lib.mjs";
+import { loadPages, queryTexts, sharedSites, toQueryRows, validatePages } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
   options: {
     train: { type: "string", default: path.join(here, "data", "train.jsonl") },
     eval: { type: "string", default: path.join(here, "data", "eval.jsonl") },
-    out: { type: "string", default: path.join(here, "out", "triplets.jsonl") },
+    out: { type: "string", default: path.join(here, "out", "queries.jsonl") },
   },
 });
 
@@ -38,12 +39,12 @@ if (problems.length) {
   process.exit(1);
 }
 
-const rows = toTriplets(trainPages);
+const rows = toQueryRows(trainPages);
 mkdirSync(path.dirname(args.out), { recursive: true });
 writeFileSync(args.out, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 
 console.log(
-  `train: ${trainPages.length} pages, ${queryTexts(trainPages).length} queries → ${rows.length} triplets\n` +
+  `train: ${trainPages.length} pages, ${queryTexts(trainPages).length} queries → ${rows.length} rows, ${rows.reduce((n, r) => n + r.negatives.length, 0)} candidate wrong answers\n` +
     `eval:  ${evalPages.length} pages, ${queryTexts(evalPages).length} queries (held out)\n` +
     `wrote ${path.relative(process.cwd(), args.out)}`
 );

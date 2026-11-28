@@ -24,11 +24,21 @@ the training data), three training runs with different seeds:
 It fixed "basket" vs "cart" style misses. It still confuses "sign up" with a
 "Sign In" button and "complete purchase" with "Continue to Payment".
 
-These numbers predate the harvested pages now in `data/`. The held-out set
-has since grown to 55 descriptions: the 20 above, plus 35 on pages from
-the-internet.herokuapp.com and quotes.toscrape.com. On all 55, keyword
-matching gets 22 and the stock model 34 (descriptive ids). The fine-tuned row
-needs re-running on the larger training set.
+Those numbers predate the harvested pages now in `data/`. The held-out set
+has since grown to 55 descriptions (35 of them on pages from
+the-internet.herokuapp.com and quotes.toscrape.com) plus 20 unrelated ones,
+and the training set to 308 descriptions on 25 pages. On that data, at the
+threshold `evaluate.mjs` recommends for each model (so no unrelated
+description gets a model answer), three seeds each:
+
+| Matcher | Descriptive ids | Neutral ids |
+|---|---|---|
+| Keyword only | 22/55 | 16/55 |
+| Stock model | 34/55 | 28/55 |
+| Fine-tuned | 40/55 | 32–34/55 |
+
+The fine-tuned model also scores unrelated descriptions lower than the stock
+model does, so its threshold sits a little lower (0.45–0.46 against 0.50).
 
 Treat these numbers as a smoke test, not a benchmark: both sets are small and
 were written by the same person, so they share a style. Real descriptions from
@@ -38,7 +48,7 @@ trusting. See [Growing the data](#growing-the-data).
 ## Pipeline
 
 ```
-data/train.jsonl ──prepare.mjs──▶ out/triplets.jsonl ──train.py──▶ out/model ──export.py──▶ out/locator-model
+data/train.jsonl ──prepare.mjs──▶ out/queries.jsonl ──train.py──▶ out/model ──export.py──▶ out/locator-model
 data/eval.jsonl  ─────────────────────────────────────────────────────────────── evaluate.mjs ◀──┘
 ```
 
@@ -46,7 +56,7 @@ data/eval.jsonl  ─────────────────────
 |---|---|
 | `harvest.mjs` | Optional. Crawls real sites and drafts pages for the datasets: the elements the locator would rank there, with queries left for you to write. |
 | `prepare.mjs` | Checks both datasets (unknown keys, look-alike elements, evaluation descriptions or sites leaking into training) and writes training rows. Element text comes from the server's own `describeElement`, so the model trains on exactly the strings it compares at run time. |
-| `train.py` | Fine-tunes `sentence-transformers/all-MiniLM-L6-v2`. Each description must score its element above every other element on the same page, and above the rest of the batch. |
+| `train.py` | Fine-tunes `sentence-transformers/all-MiniLM-L6-v2`. First the base model picks, for each description, the wrong elements on its page that it finds closest (the hard cases). Training then makes each description score its element above those, and above the rest of the batch. Each description counts once, however many elements its page has. |
 | `export.py` | Writes ONNX in the layout Transformers.js loads, with an 8-bit copy. Fails if the export doesn't reproduce the PyTorch output, or if the 8-bit copy drifts from full precision. |
 | `evaluate.mjs` | Compares keyword matching, the stock model and any models you name on the held-out set, through the same code the server uses, and recommends a similarity threshold. |
 
@@ -58,13 +68,14 @@ python -m venv .venv && . .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r training/requirements.txt
 
-npm run train:prepare                 # check data, write out/triplets.jsonl
+npm run train:prepare                 # check data, write out/queries.jsonl
 python training/train.py              # → training/out/model
 python training/export.py             # → training/out/locator-model
 npm run train:evaluate -- --model Xenova/all-MiniLM-L6-v2 --model training/out/locator-model
 ```
 
-`train.py` takes `--epochs`, `--batch-size`, `--lr` and `--seed`. Outputs go to
+`train.py` takes `--epochs`, `--batch-size`, `--lr`, `--seed` and `--negatives`
+(hard wrong elements kept per description, default 5). Outputs go to
 `training/out/`, which git ignores.
 
 If a Hugging Face download hangs behind a proxy, set `HF_HUB_DISABLE_XET=1`.

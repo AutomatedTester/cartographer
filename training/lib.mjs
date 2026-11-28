@@ -106,20 +106,20 @@ export function validatePages(pages, { heldOut = [] } = {}) {
 }
 
 /**
- * Training rows: (description, right element, wrong element) triplets, one
- * per wrong element on the page, as text the model will actually compare.
+ * Training rows, one per query: the description, its element, and every other
+ * element on the page as a candidate wrong answer, all as text the model will
+ * actually compare. train.py keeps the few wrong answers the model finds
+ * hardest. One row per query (rather than one per wrong element) gives every
+ * description the same weight, however many elements its page has.
  */
-export function toTriplets(pages) {
+export function toQueryRows(pages) {
   const rows = [];
   for (const page of pages) {
     const text = new Map(page.elements.map((el) => [el.key, describeElement(el)]));
     for (const [anchor, key] of page.queries) {
       const positive = text.get(key);
-      for (const [otherKey, negative] of text) {
-        if (otherKey !== key && negative !== positive) {
-          rows.push({ anchor, positive, negative, page: page.page });
-        }
-      }
+      const negatives = [...new Set(text.values())].filter((t) => t !== positive);
+      if (negatives.length) rows.push({ anchor, positive, negatives, page: page.page });
     }
   }
   return rows;
