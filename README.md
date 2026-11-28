@@ -134,8 +134,8 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 |---|---|
 | `CARTOGRAPHER_HEADED=1` | Show the Chrome window instead of running headless |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only (`0` and `false` also work) |
-| `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator`: a Hugging Face id or a local directory, such as a fine-tuned model |
-| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it for a fine-tuned model |
+| `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator` instead of the default fine-tuned one: a Hugging Face id or a local directory |
+| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it when you set `CARTOGRAPHER_LOCATOR_MODEL` |
 | `HF_TOKEN` | Hugging Face token, needed only for a private `CARTOGRAPHER_LOCATOR_MODEL` |
 
 ---
@@ -176,7 +176,7 @@ Call `crawl_and_analyze` first; this tool looks up elements from the most recent
 
 **Output**: Stable CSS or XPath locator string. See [USAGE.md](USAGE.md#tool-2-get_element_locator) for examples.
 
-Elements are matched by meaning as well as by shared words, so "checkout button" can find a button labelled "Proceed to payment". This uses a local embedding model (`Xenova/all-MiniLM-L6-v2`, about 23 MB, downloaded from Hugging Face on first use). Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` to use keyword matching only. To train your own model for this, see [training/README.md](training/README.md).
+Elements are matched by meaning as well as by shared words, so "checkout button" can find a button labelled "Proceed to payment". This uses a local embedding model ([`TheAutomatedTester/locator-model`](https://huggingface.co/TheAutomatedTester/locator-model), `all-MiniLM-L6-v2` fine-tuned for this; about 23 MB, downloaded from Hugging Face on first use). Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` to use keyword matching only. To train your own model for this, see [training/README.md](training/README.md).
 
 ### 3. `run_critical_tests`
 

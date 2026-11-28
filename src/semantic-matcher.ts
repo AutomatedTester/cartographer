@@ -21,8 +21,30 @@ import { envSetting } from "./env.js";
 /** Turns texts into one embedding each. */
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 
-/** Model used when none is given: matches DomAnalyzer's default. */
-export const MATCHER_MODEL = "Xenova/all-MiniLM-L6-v2";
+/**
+ * The stock sentence model: what the locator model was fine-tuned from, and
+ * what DomAnalyzer still uses in the page.
+ */
+export const STOCK_MODEL = "Xenova/all-MiniLM-L6-v2";
+
+/**
+ * Model used when none is set: STOCK_MODEL fine-tuned on descriptions of page
+ * elements (see training/README.md).
+ */
+export const MATCHER_MODEL = "TheAutomatedTester/locator-model";
+
+/**
+ * The Hub commit of MATCHER_MODEL to load. Pinned so that a later upload
+ * changes nothing for an installed server until this is bumped.
+ */
+export const MATCHER_MODEL_REVISION = "83a5b8af13b9e667511c8815b29ebdf294dc0467";
+
+/**
+ * Minimum similarity for a semantic-only match with MATCHER_MODEL: the value
+ * training/evaluate.mjs recommends for it. Unrelated descriptions in the
+ * evaluation set scored at most 0.41 with it.
+ */
+export const MATCHER_MODEL_MIN_SIMILARITY = 0.44;
 
 /** Environment variable that turns semantic matching off ("off", "0", "false"). */
 export const SEMANTIC_LOCATOR_ENV = "CARTOGRAPHER_SEMANTIC_LOCATOR";
@@ -41,6 +63,17 @@ export const LOCATOR_MODEL_ENV = "CARTOGRAPHER_LOCATOR_MODEL";
  * value training/evaluate.mjs recommends for it.
  */
 export const LOCATOR_MIN_SIMILARITY_ENV = "CARTOGRAPHER_LOCATOR_MIN_SIMILARITY";
+
+/**
+ * The minimum similarity the locator should use: the configured one if set;
+ * otherwise MATCHER_MODEL's own when no other model is configured; otherwise
+ * undefined, which keeps LocatorGenerator's generic default.
+ */
+export function locatorMinSimilarity(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const configured = minSimilarityFromEnv(env);
+  if (configured !== undefined) return configured;
+  return envSetting(LOCATOR_MODEL_ENV, env)?.trim() ? undefined : MATCHER_MODEL_MIN_SIMILARITY;
+}
 
 /** The configured minimum similarity, or undefined to keep the default. */
 export function minSimilarityFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
@@ -61,12 +94,14 @@ export function minSimilarityFromEnv(env: NodeJS.ProcessEnv = process.env): numb
 export interface ModelSource {
   model: string;
   localModelPath?: string;
+  /** Hub commit, branch or tag to load; the repository's main branch when unset. */
+  revision?: string;
 }
 
 /** Interpret a model setting; an existing directory wins over a Hub id. */
 export function resolveModelSource(value: string | undefined): ModelSource {
   const setting = value?.trim();
-  if (!setting) return { model: MATCHER_MODEL };
+  if (!setting) return { model: MATCHER_MODEL, revision: MATCHER_MODEL_REVISION };
 
   const dir = path.resolve(setting);
   if (existsSync(dir) && statSync(dir).isDirectory()) {
@@ -254,7 +289,8 @@ export async function loadTransformersEmbedder(source: ModelSource): Promise<Emb
   }
   // q8 is the ~23MB quantised build (onnx/model_quantized.onnx); plenty for
   // ranking a page's elements.
-  const extractor = await (pipeline as any)("feature-extraction", source.model, { dtype: "q8" });
+  const options = source.revision ? { dtype: "q8", revision: source.revision } : { dtype: "q8" };
+  const extractor = await (pipeline as any)("feature-extraction", source.model, options);
   return async (texts: string[]) => {
     const output = await extractor(texts, { pooling: "mean", normalize: true });
     return output.tolist() as number[][];

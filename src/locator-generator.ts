@@ -33,9 +33,11 @@ export interface GeneratedLocator {
 
 /**
  * Lowest similarity at which an element with no keyword in common still counts
- * as a match. Measured with all-MiniLM-L6-v2: an unrelated description scored
- * at most 0.08 against a page's elements, while true paraphrases scored from
- * 0.26 ("add item to basket" → "Add to cart") up to 0.74.
+ * as a match, when the model in use has no measured threshold of its own. The
+ * default locator model has one (MATCHER_MODEL_MIN_SIMILARITY in
+ * semantic-matcher.ts). This generic value finds more true paraphrases, but
+ * on the training evaluation set unrelated descriptions scored up to 0.47
+ * with all-MiniLM-L6-v2, so some of them get an answer here.
  */
 export const MIN_SEMANTIC_SIMILARITY = 0.2;
 

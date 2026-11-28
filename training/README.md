@@ -83,7 +83,22 @@ On Node's side, `NODE_USE_ENV_PROXY=1` makes it honour `HTTPS_PROXY`.
 
 ## Using the model
 
-Two settings on the MCP server:
+Cartographer's default locator model is one trained here:
+[`TheAutomatedTester/locator-model`](https://huggingface.co/TheAutomatedTester/locator-model),
+loaded at the revision `MATCHER_MODEL_REVISION` pins in
+`src/semantic-matcher.ts`, with the threshold in
+`MATCHER_MODEL_MIN_SIMILARITY`. To make a newly trained model the default:
+
+1. Train, export and run `evaluate.mjs` as above.
+2. Write a model card (`README.md` in the export folder) recording the data
+   commit, settings and evaluation output, then upload the folder to the
+   repository (`hf upload TheAutomatedTester/locator-model training/out/locator-model .`).
+3. Set `MATCHER_MODEL_REVISION` to the commit the upload made, and
+   `MATCHER_MODEL_MIN_SIMILARITY` to the threshold `evaluate.mjs` printed.
+4. Run `npm run train:evaluate` with no `--model`: it scores the stock model
+   and the pinned default, as the server loads it.
+
+To use some other model instead, two settings on the MCP server:
 
 | Variable | Value |
 |---|---|

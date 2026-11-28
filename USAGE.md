@@ -84,8 +84,8 @@ Optional configuration via environment variables:
 |----------|---------|---------|
 | `CARTOGRAPHER_HEADED` | unset | Set to `1` to show the Chrome window instead of running headless |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only |
-| `CARTOGRAPHER_LOCATOR_MODEL` | `Xenova/all-MiniLM-L6-v2` | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
-| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | model default | Minimum similarity for a meaning-only locator match |
+| `CARTOGRAPHER_LOCATOR_MODEL` | `TheAutomatedTester/locator-model` (pinned revision) | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
+| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | 0.44 for the default model, 0.2 for any other | Minimum similarity for a meaning-only locator match |
 | `HF_TOKEN` | unset | Hugging Face token for a private `CARTOGRAPHER_LOCATOR_MODEL` |
 
 Chrome is found by Selenium Manager, and the analyzer picks its ML device (WebNN, WebGPU or WASM) itself. Timeouts are per-call options on `crawl_multi_page`, not environment variables.
@@ -233,16 +233,16 @@ interface GetElementLocatorInput {
 
 Each element from the last crawl is scored two ways:
 
-- **Meaning**: the description and a short phrase for each element (for example `button, text: Proceed to payment`) are embedded with a local sentence model, `Xenova/all-MiniLM-L6-v2` (about 23 MB quantised). The model downloads from Hugging Face on first use and is cached; the server starts loading it after each crawl so the first lookup doesn't wait.
+- **Meaning**: the description and a short phrase for each element (for example `button, text: Proceed to payment`) are embedded with a local sentence model, [`TheAutomatedTester/locator-model`](https://huggingface.co/TheAutomatedTester/locator-model) (`all-MiniLM-L6-v2` fine-tuned on descriptions of page elements; about 23 MB quantised). The server loads a pinned revision of it, so a new upload changes nothing until a Cartographer release points at it. The model downloads from Hugging Face on first use and is cached; the server starts loading it after each crawl so the first lookup doesn't wait.
 - **Shared words**: keywords from the description matched against the element's text, label, id, classes and placeholder. Generic words such as "button" or "link" don't count here, because they match ids and classes all over a page.
 
-Elements are ranked by meaning, with shared words as a bounded tie-breaker. An element with no word in common counts as a match only if its similarity is at least 0.2. Unrelated descriptions measured below 0.1 against a real page, and true paraphrases from 0.26 up.
+Elements are ranked by meaning, with shared words as a bounded tie-breaker. An element with no word in common counts as a match only if its similarity is at least 0.44 with the default model. On the training evaluation set, descriptions of nothing on the page scored at most 0.41. With another model the threshold is 0.2 unless you set one.
 
 The result says which method found the element (`Matched by: semantic`, `keyword+semantic` or `keyword`). If the model can't be loaded (offline, say) or isn't ready within 15 seconds, the lookup uses keyword matching alone and says so (`keyword only`).
 
 Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` in the server's environment to always use keyword matching alone.
 
-To use a fine-tuned model, set `CARTOGRAPHER_LOCATOR_MODEL` to its folder or Hugging Face id, and `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` to the threshold its evaluation recommends. [training/README.md](training/README.md) covers training, evaluating and storing one.
+To use a different model, set `CARTOGRAPHER_LOCATOR_MODEL` to its folder or Hugging Face id, and `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` to the threshold its evaluation recommends. `Xenova/all-MiniLM-L6-v2` gets the stock model the default was trained from. [training/README.md](training/README.md) covers training, evaluating and storing one.
 
 #### Output Schema
 

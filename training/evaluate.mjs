@@ -6,7 +6,8 @@
  *   npm run build
  *   node training/evaluate.mjs [--model ID_OR_PATH ...] [--data FILE] [--json]
  *
- * --model may be repeated; it defaults to the stock model. Each model is
+ * --model may be repeated; it defaults to the stock model and the server's
+ * default locator model, at the revision the server pins. Each model is
  * loaded exactly as the server loads CARTOGRAPHER_LOCATOR_MODEL, so a Hub id or an
  * export.py output directory both work.
  *
@@ -20,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { LocatorGenerator, MIN_SEMANTIC_SIMILARITY } from "../build/locator-generator.js";
-import { MATCHER_MODEL, SemanticMatcher } from "../build/semantic-matcher.js";
+import { STOCK_MODEL, SemanticMatcher } from "../build/semantic-matcher.js";
 import { loadPages, pageElements, recommendThreshold, validatePages } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +81,8 @@ async function score(label, similarities, minSimilarity) {
   return result;
 }
 
-const models = args.model?.length ? args.model : [MATCHER_MODEL];
+// By default: the stock model, and the server's default (pinned) model.
+const models = args.model?.length ? args.model : [STOCK_MODEL, undefined];
 const results = [await score("keyword only", async () => null)];
 
 for (const model of models) {
