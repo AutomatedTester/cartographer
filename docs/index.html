@@ -207,7 +207,7 @@
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">Reference</p>
-        <h2 id="tools-title">Seven MCP tools</h2>
+        <h2 id="tools-title">Eight MCP tools</h2>
         <p>Expand any tool for its inputs. The full reference, with every option and output format, is in <a href="https://github.com/AutomatedTester/cartographer/blob/trunk/USAGE.md">USAGE.md</a>.</p>
       </div>
       <div class="tools">
@@ -263,6 +263,13 @@
           <div class="body">
             <p><code>workflowIds</code> is optional (default: all) and takes names or IDs. <code>format</code> is <code>individual</code>, <code>comparison</code> or <code>full</code> (default).</p>
 <pre><code>{ <span class="k">"sessionId"</span>: <span class="s">"session_…"</span>, <span class="k">"format"</span>: <span class="s">"full"</span> }</code></pre>
+          </div>
+        </details>
+        <details class="tool">
+          <summary><span class="n">08</span><span class="name">export_test_cases</span><span class="desc">Export test cases as Selenium BiDi tests in five languages.</span><span class="chev">›</span></summary>
+          <div class="body">
+            <p>Java, Python, TypeScript, Ruby or C#. Each test acts on its element and fails if the page throws a JavaScript error, caught over BiDi. Pass <code>outputPath</code> to write a file and get back a one-line summary.</p>
+<pre><code>{ <span class="k">"language"</span>: <span class="s">"python"</span>, <span class="k">"outputPath"</span>: <span class="s">"tests/"</span> }</code></pre>
           </div>
         </details>
       </div>

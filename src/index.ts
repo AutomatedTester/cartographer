@@ -11,7 +11,8 @@
  *                         the page harder to use with assistive technology.
  */
 
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -35,6 +36,7 @@ import { LocatorGenerator } from "./locator-generator.js";
 import { BrowserAnalysisPipeline } from "./browser-pipeline.js";
 import { SemanticMatcher, LOCATOR_MODEL_ENV, locatorMinSimilarity as configuredMinSimilarity } from "./semantic-matcher.js";
 import { envSetting } from "./env.js";
+import { SeleniumBiDiExporter, EXPORT_LANGUAGES, ExportableTest } from "./selenium-bidi-exporter.js";
 
 // ---------------------------------------------------------------------------
 // Helper Functions
@@ -190,6 +192,13 @@ const ExportWorkflowVisualizationInput = z.object({
   sessionId: z.string().min(1, { message: "Session ID is required." }),
   workflowIds: z.array(z.string()).optional(),
   format: z.enum(["individual", "comparison", "full"]).optional().default("full"),
+});
+
+const ExportTestCasesInput = z.object({
+  language: z.enum(EXPORT_LANGUAGES),
+  sessionId: z.string().optional(),
+  testIds: z.array(z.string()).optional(),
+  outputPath: z.string().min(1).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -449,6 +458,38 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
         },
         required: ["sessionId"],
+      },
+    },
+    {
+      name: "export_test_cases",
+      description:
+        "Export generated test cases as runnable Selenium WebDriver BiDi tests in Java (JUnit 5), Python (pytest), TypeScript (mocha), Ruby (RSpec) or C# (NUnit). " +
+        "Each test loads its page, acts on the element, and fails if the page throws a JavaScript error, caught over BiDi. " +
+        "Exports from the last crawl_and_analyze, or from a crawl_multi_page session when sessionId is given. " +
+        "Pass outputPath to write the file and get back a one-line summary instead of the code, which keeps it out of your context.",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          language: {
+            type: "string",
+            enum: [...EXPORT_LANGUAGES],
+            description: "Language of the exported suite.",
+          },
+          sessionId: {
+            type: "string",
+            description: "Optional. A crawl_multi_page session to export every page's test cases from. If omitted, the last crawl_and_analyze result is used.",
+          },
+          testIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional. Test case IDs to export. If omitted, every generated test case is exported.",
+          },
+          outputPath: {
+            type: "string",
+            description: "Optional. File to write the suite to; an existing directory gets the language's conventional file name. When set, the result is a short summary rather than the code.",
+          },
+        },
+        required: ["language"],
       },
     },
   ],
@@ -892,6 +933,63 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
           type: "text" as const,
           text: output,
         },
+      ],
+    };
+  }
+
+  if (name === "export_test_cases") {
+    const { language, sessionId, testIds, outputPath } = ExportTestCasesInput.parse(args);
+
+    let available: ExportableTest[];
+    if (sessionId) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        return errorResult(
+          `Session not found: ${sessionId}. Available sessions: ${Array.from(sessions.keys()).join(", ") || "none"}`
+        );
+      }
+      available = session.pages.flatMap((page) =>
+        (page.generatedTestCases ?? []).map((testCase) => ({ testCase, url: page.url }))
+      );
+    } else {
+      if (!lastAnalysis) {
+        return errorResult("No analysis available. Run crawl_and_analyze first, or pass the sessionId of a crawl_multi_page session.");
+      }
+      const url = lastAnalysis.url;
+      available = (lastAnalysis.generatedTestCases ?? []).map((testCase) => ({ testCase, url }));
+    }
+
+    if (available.length === 0) {
+      return errorResult("There are no generated test cases to export.");
+    }
+
+    let selected = available;
+    if (testIds) {
+      selected = available.filter((t) => testIds.includes(t.testCase.id));
+      const unknown = testIds.filter((id) => !available.some((t) => t.testCase.id === id));
+      if (unknown.length > 0) {
+        return errorResult(
+          `Unknown test IDs: ${unknown.join(", ")}. Available: ${available.map((t) => t.testCase.id).join(", ")}`
+        );
+      }
+    }
+
+    const code = SeleniumBiDiExporter.export(selected, language);
+    if (!outputPath) {
+      return { content: [{ type: "text" as const, text: code }] };
+    }
+
+    let target = resolve(outputPath);
+    const isDirectory =
+      outputPath.endsWith("/") || outputPath.endsWith(sep) || statSync(target, { throwIfNoEntry: false })?.isDirectory();
+    if (isDirectory) target = join(target, SeleniumBiDiExporter.fileName(language));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, code);
+
+    const count = selected.length;
+    return {
+      content: [
+        { type: "text" as const, text: `Wrote ${count} ${language} test${count === 1 ? "" : "s"} to ${target}` },
       ],
     };
   }

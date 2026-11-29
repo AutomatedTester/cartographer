@@ -128,6 +128,7 @@ A URL without a scheme gets `https://` added, so write `http://` yourself for ht
 - **Semantic WebMCP Tools**: Auto-generated domain-specific tools for browser-side execution
 - **Readable by default**: Every tool returns Markdown unless you ask for JSON
 - **Natural Language Locators**: Find stable CSS/XPath selectors for any element by describing it
+- **Selenium BiDi Export**: Turn generated test cases into runnable WebDriver BiDi suites in Java, Python, TypeScript, Ruby or C#
 - **ARIA Advisory**: Opt-in review that flags ARIA likely to mislead assistive-technology users
 
 ---
@@ -162,12 +163,13 @@ Core modules that work together:
 | `src/aria-collector.ts` | `collectAriaSnapshot` – runs in the page; resolves roles, focusability, names and id references for elements carrying ARIA |
 | `src/aria-auditor.ts` | `auditAriaSnapshot` – advisory ARIA rules; for each problem, the user impact, advice and what removing the ARIA would lose |
 | `src/markdown-exporter.ts` | `MarkdownExporter` – formats output in multiple formats (JSON/Markdown) |
+| `src/selenium-bidi-exporter.ts` | `SeleniumBiDiExporter` – exports test cases as Selenium WebDriver BiDi suites in Java, Python, TypeScript, Ruby and C# |
 | `src/test-executor.ts` | `TestExecutor` – orchestrates test execution in browser context |
 | `src/multi-page-crawler.ts` | `MultiPageCrawler` – breadth-first, same-site crawl across many pages |
 | `src/login-handler.ts` / `src/session-manager.ts` | Detects and fills login forms; keeps credentials and cookies for a crawl |
 | `src/workflow-detector.ts` / `src/advanced-workflow-detector.ts` / `src/journey-inference-engine.ts` | Detect user workflows across crawled pages |
 | `src/browser-pipeline.ts` / `src/embedding-cache.ts` / `src/performance-optimizer.ts` | Browser-side analysis pipeline, embedding cache and performance tuning |
-| `src/index.ts` | MCP server entry point; exposes seven MCP tools over stdio |
+| `src/index.ts` | MCP server entry point; exposes eight MCP tools over stdio |
 
 Supporting directories: `benchmark/` (BenchmarkShop, the local fixture site the integration tests crawl, plus its ground-truth journeys), `test/` and `training/`.
 
@@ -218,7 +220,7 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 
 ## MCP Tools
 
-All seven tools share these rules:
+All eight tools share these rules:
 
 - **Markdown by default.** Tools return readable Markdown. Where JSON is offered, you get it only by passing `"format": "json"`. JSON from `crawl_multi_page` is very large, so ask for it only when a program will read it.
 - **Errors are results.** A failure comes back as a normal tool result with `isError: true` and a one-line message, such as a bad URL, a page Chrome could not load, or an unknown session.
@@ -368,3 +370,23 @@ Exports the workflows from a `crawl_multi_page` session as Markdown, with page s
 ```
 
 `workflowIds` is optional (default: all), and takes workflow names or IDs. `format` is `individual`, `comparison` or `full` (default).
+
+### 8. `export_test_cases`
+
+Exports generated test cases as runnable Selenium WebDriver BiDi tests: Java (JUnit 5), Python (pytest), TypeScript (mocha), Ruby (RSpec) or C# (NUnit).
+
+```json
+{
+  "language": "python",
+  "outputPath": "tests/"
+}
+```
+
+Each suite starts Chrome with BiDi on and listens for uncaught JavaScript errors over the BiDi log module. Each test loads its page, waits for the element, then clicks it, types into it or hovers over it. It fails if the page threw.
+
+- `language` is required.
+- `sessionId` exports every page of a `crawl_multi_page` session. Without it, the tool exports the last `crawl_and_analyze` result.
+- `testIds` picks specific test cases (default: all).
+- `outputPath` writes the suite to a file (an existing folder gets a conventional file name). The tool then returns a one-line summary instead of the code, which keeps the code out of the agent's context.
+
+Export is plain templating over the crawl's results. No model runs, and no tokens are spent writing the code.

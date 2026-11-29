@@ -1,6 +1,6 @@
 # Usage Guide
 
-How to set up Cartographer and use each of its seven MCP tools, with example arguments and real output.
+How to set up Cartographer and use each of its eight MCP tools, with example arguments and real output.
 
 Cartographer is an MCP server and nothing else. It speaks MCP over stdio to a client such as Claude Code or Claude Desktop. It has no HTTP API, and it is not a library you import. You use it by asking your MCP client to call its tools, or by calling them from any MCP client.
 
@@ -88,6 +88,7 @@ claude mcp add cartographer -e CARTOGRAPHER_HEADED=1 -- node /absolute/path/to/c
 | `crawl_multi_page` | Yes, many pages | Nothing |
 | `get_workflow_by_name` | No | A `sessionId` from `crawl_multi_page` |
 | `export_workflow_visualization` | No | A `sessionId` from `crawl_multi_page` |
+| `export_test_cases` | No | The most recent `crawl_and_analyze`, or a `sessionId` from `crawl_multi_page` |
 
 Rules that apply to every tool:
 
@@ -461,6 +462,36 @@ Exports a session's workflows as Markdown, with page sequences, actions and flow
 ```json
 { "sessionId": "session_1795871943763_2hl15gbm6", "format": "comparison" }
 ```
+
+### export_test_cases
+
+Exports generated test cases as a runnable Selenium WebDriver BiDi suite.
+
+| Argument | Required | Default | Notes |
+|---|---|---|---|
+| `language` | Yes | | `java` (JUnit 5), `python` (pytest), `typescript` (mocha), `ruby` (RSpec) or `csharp` (NUnit) |
+| `sessionId` | No | the last `crawl_and_analyze` | Export every page of a `crawl_multi_page` session, each test against its own page |
+| `testIds` | No | all | Test case IDs, as shown in the crawl report |
+| `outputPath` | No | | Write the suite to this file, or into this folder under a conventional name, and return a one-line summary instead of the code |
+
+```json
+{ "language": "java", "testIds": ["TC_BENCHMARKSHOP_BUTTON_1"], "outputPath": "src/test/java/" }
+```
+
+```text
+Wrote 1 java test to /path/to/project/src/test/java/ExportedBiDiTests.java
+```
+
+Each suite turns BiDi on when it starts Chrome and subscribes to JavaScript errors through the binding's BiDi log API. Each test then:
+
+1. Loads its page.
+2. Waits up to 10 seconds for the element.
+3. Clicks it. For an input it types `test-value` and checks the value; for a hover test it hovers.
+4. Waits half a second, so errors thrown just after the action still arrive, and fails if the page threw.
+
+Generated code expects a current Selenium 4 release. The C# suite uses the `bidi.Log.EntryAdded` API, which needs a recent Selenium.WebDriver package. Inputs are filled with placeholder text, and clicks are real: review tests on destructive controls before you run them.
+
+Export runs no model and spends no tokens beyond the tool call. Use `outputPath` when an agent is driving, so the suite goes to disk rather than into its context.
 
 ---
 
