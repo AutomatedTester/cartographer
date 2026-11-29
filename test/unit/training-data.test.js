@@ -18,7 +18,7 @@ import {
   queryTexts,
   recommendThreshold,
   sharedSites,
-  toTriplets,
+  toQueryRows,
   validatePages,
 } from "../../training/lib.mjs";
 
@@ -118,14 +118,15 @@ describe("validatePages", () => {
   });
 });
 
-describe("toTriplets", () => {
-  it("pairs each query with its element and every other element on the page", () => {
-    const rows = toTriplets([page()]);
+describe("toQueryRows", () => {
+  it("writes one row per query, with every other element on the page as a wrong answer", () => {
+    const rows = toQueryRows([page()]);
     const forSignIn = rows.filter((r) => r.anchor === "sign in button");
 
-    assert.equal(forSignIn.length, 2);
-    assert.ok(forSignIn.every((r) => r.positive === "button, text: Log in"));
-    assert.deepEqual(forSignIn.map((r) => r.negative).sort(), ["a, text: Sign up", "password input"]);
+    assert.equal(rows.length, page().queries.length);
+    assert.equal(forSignIn.length, 1);
+    assert.equal(forSignIn[0].positive, "button, text: Log in");
+    assert.deepEqual(forSignIn[0].negatives.sort(), ["a, text: Sign up", "password input"]);
     assert.ok(rows.every((r) => r.page === "login"));
   });
 });

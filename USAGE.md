@@ -63,8 +63,8 @@ All are optional. Set them in your client's `env` block, or on the command line 
 |----------|---------|---------|
 | `CARTOGRAPHER_HEADED` | unset | Set to `1` to show the Chrome window instead of running headless |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only |
-| `CARTOGRAPHER_LOCATOR_MODEL` | `Xenova/all-MiniLM-L6-v2` | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
-| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | model default | Minimum similarity for a meaning-only locator match |
+| `CARTOGRAPHER_LOCATOR_MODEL` | `TheAutomatedTester/locator-model` (pinned revision) | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
+| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | 0.44 for the default model, 0.2 for any other | Minimum similarity for a meaning-only locator match |
 | `HF_TOKEN` | unset | Hugging Face token for a private `CARTOGRAPHER_LOCATOR_MODEL` |
 
 Older `WEBMCP_*` names are still read when the `CARTOGRAPHER_*` one is unset. Timeouts are per-call options on `crawl_multi_page`, not environment variables.
@@ -202,14 +202,14 @@ Errors:
 
 Each element from the last crawl is scored two ways:
 
-- **Meaning.** The description and a short phrase for each element (for example `button, text: Proceed to payment`) are embedded with a local sentence model, `Xenova/all-MiniLM-L6-v2` (about 23 MB quantised). The server starts loading it after each crawl so the first lookup doesn't wait.
+- **Meaning.** The description and a short phrase for each element (for example `button, text: Proceed to payment`) are embedded with a local sentence model, [`TheAutomatedTester/locator-model`](https://huggingface.co/TheAutomatedTester/locator-model): `all-MiniLM-L6-v2` fine-tuned on descriptions of page elements, about 23 MB quantised. The server loads a pinned revision of it, so a new upload changes nothing until a Cartographer release points at it. The server starts loading it after each crawl so the first lookup doesn't wait.
 - **Shared words.** Keywords from the description are matched against the element's text, label, id, classes and placeholder. Generic words such as "button" or "link" don't count here, because they match ids and classes all over a page.
 
-Elements are ranked by meaning, with shared words as a bounded tie-breaker. An element with no word in common counts as a match only if its similarity is at least 0.2.
+Elements are ranked by meaning, with shared words as a bounded tie-breaker. An element with no word in common counts as a match only if its similarity is at least 0.44 with the default model. On the training evaluation set, descriptions of nothing on the page scored at most 0.41. With another model the threshold is 0.2 unless you set one.
 
 If the model can't be loaded, or isn't ready within 15 seconds, the lookup uses keyword matching alone and says `keyword only`. Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` to always use keyword matching.
 
-To use a fine-tuned model, set `CARTOGRAPHER_LOCATOR_MODEL` to its folder or Hugging Face id, and `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` to the threshold its evaluation recommends. [training/README.md](training/README.md) covers training, evaluating and storing one.
+To use a different model, set `CARTOGRAPHER_LOCATOR_MODEL` to its folder or Hugging Face id, and `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` to the threshold its evaluation recommends. `Xenova/all-MiniLM-L6-v2` gets the stock model the default was trained from. [training/README.md](training/README.md) covers training, evaluating and storing one.
 
 ### run_critical_tests
 
@@ -480,17 +480,17 @@ Priority comes from the score: **critical** 50 and above, **high** 40–49, **me
 
 ## Models, downloads and offline use
 
-Two copies of the same model family are used, in two places:
+Two models from the same family are used, in two places:
 
 | Used by | Runs in | Model | Download | Cached |
 |---|---|---|---|---|
-| `get_element_locator` | The server (Node) | `Xenova/all-MiniLM-L6-v2`, quantised, about 23 MB | From Hugging Face, the first time it is needed | `node_modules/@huggingface/transformers/.cache` |
+| `get_element_locator` | The server (Node) | `TheAutomatedTester/locator-model` (fine-tuned `all-MiniLM-L6-v2`, pinned revision), quantised, about 23 MB | From Hugging Face, the first time it is needed | `node_modules/@huggingface/transformers/.cache` |
 | Page scoring | The crawled page (Chrome) | `Xenova/all-MiniLM-L6-v2` at full precision on CPU (about 90 MB) | From Hugging Face, with the ONNX runtime from cdn.jsdelivr.net | No. Every crawl uses a fresh Chrome profile |
 
 To fetch the locator model ahead of time, run this from the repository folder:
 
 ```bash
-node -e "import('@huggingface/transformers').then(({ pipeline }) => pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { dtype: 'q8' }))"
+node -e "import('@huggingface/transformers').then(({ pipeline }) => pipeline('feature-extraction', 'TheAutomatedTester/locator-model', { dtype: 'q8', revision: '83a5b8af13b9e667511c8815b29ebdf294dc0467' }))"
 ```
 
 This only warms the locator model. The in-page scoring model can't be pre-fetched, because each crawl starts with an empty Chrome profile.

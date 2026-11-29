@@ -33,7 +33,7 @@ import { WorkflowDetector } from "./workflow-detector.js";
 import { lookupWorkflow } from "./workflow-lookup.js";
 import { LocatorGenerator } from "./locator-generator.js";
 import { BrowserAnalysisPipeline } from "./browser-pipeline.js";
-import { SemanticMatcher, LOCATOR_MODEL_ENV, minSimilarityFromEnv } from "./semantic-matcher.js";
+import { SemanticMatcher, LOCATOR_MODEL_ENV, locatorMinSimilarity as configuredMinSimilarity } from "./semantic-matcher.js";
 import { envSetting } from "./env.js";
 
 // ---------------------------------------------------------------------------
@@ -72,10 +72,10 @@ const semanticMatcher = SemanticMatcher.disabledByEnv()
   : new SemanticMatcher({ model: envSetting(LOCATOR_MODEL_ENV) });
 
 /**
- * Minimum similarity for a semantic-only locator match. Unset keeps the
- * default calibrated for the stock model; set it for a fine-tuned model.
+ * Minimum similarity for a semantic-only locator match: the default model's
+ * own unless CARTOGRAPHER_LOCATOR_MIN_SIMILARITY or another model is set.
  */
-const locatorMinSimilarity = minSimilarityFromEnv();
+const locatorMinSimilarity = configuredMinSimilarity();
 
 /** Most-recent analysis result, used by get_element_locator. */
 let lastAnalysis: AnalysisResult | null = null;

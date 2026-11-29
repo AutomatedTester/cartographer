@@ -97,7 +97,7 @@ The first crawl fetches a few things. After that, most of it is cached.
 | What | From | When | Cached |
 |---|---|---|---|
 | chromedriver | Selenium Manager | First crawl | Yes, in `~/.cache/selenium` |
-| Locator model `Xenova/all-MiniLM-L6-v2` (quantised, about 23 MB) | Hugging Face | First `crawl_and_analyze` (it starts loading after the crawl) | Yes, in `node_modules/@huggingface/transformers/.cache` |
+| Locator model `TheAutomatedTester/locator-model` (fine-tuned `all-MiniLM-L6-v2`, quantised, about 23 MB) | Hugging Face | First `crawl_and_analyze` (it starts loading after the crawl) | Yes, in `node_modules/@huggingface/transformers/.cache` |
 | Scoring model, the same model at full precision (about 90 MB) | Hugging Face, plus the ONNX runtime from cdn.jsdelivr.net | Every crawl, inside the crawled page | No. Each crawl uses a fresh Chrome profile |
 
 **If a download fails** (offline, a proxy, a firewall, or a site whose Content-Security-Policy blocks the request), Cartographer keeps working:
@@ -209,8 +209,8 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 |---|---|
 | `CARTOGRAPHER_HEADED=1` | Show the Chrome window instead of running headless |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only (`0` and `false` also work) |
-| `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator`: a Hugging Face id or a local directory, such as a fine-tuned model |
-| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it for a fine-tuned model |
+| `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator` instead of the default fine-tuned one: a Hugging Face id or a local directory |
+| `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it when you set `CARTOGRAPHER_LOCATOR_MODEL` |
 | `HF_TOKEN` | Hugging Face token, needed only for a private `CARTOGRAPHER_LOCATOR_MODEL` |
 
 ---
@@ -257,7 +257,7 @@ It searches the page from the most recent `crawl_and_analyze` call, and only tha
 
 **Output**: Text lines `Locator:`, `Type:`, `Confidence:`, `Reason:` and `Matched by:`. If nothing on the page matches, the result is an error. See [USAGE.md](USAGE.md#get_element_locator).
 
-Elements are matched by meaning as well as by shared words, so "checkout button" can find a button labelled "Proceed to payment". This uses a local embedding model (`Xenova/all-MiniLM-L6-v2`, about 23 MB, downloaded from Hugging Face on first use). Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` to use keyword matching only. To train your own model for this, see [training/README.md](training/README.md).
+Elements are matched by meaning as well as by shared words, so "checkout button" can find a button labelled "Proceed to payment". This uses a local embedding model ([`TheAutomatedTester/locator-model`](https://huggingface.co/TheAutomatedTester/locator-model), `all-MiniLM-L6-v2` fine-tuned for this; about 23 MB, downloaded from Hugging Face on first use). Set `CARTOGRAPHER_SEMANTIC_LOCATOR=off` to use keyword matching only. To train your own model for this, see [training/README.md](training/README.md).
 
 ### 3. `run_critical_tests`
 

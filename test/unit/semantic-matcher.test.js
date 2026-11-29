@@ -225,10 +225,15 @@ describe("cosineSimilarity", () => {
 });
 
 describe("resolveModelSource", () => {
-  it("defaults to the stock model", async () => {
-    const { resolveModelSource, MATCHER_MODEL } = await import("../../build/semantic-matcher.js");
-    assert.deepEqual(resolveModelSource(undefined), { model: MATCHER_MODEL });
-    assert.deepEqual(resolveModelSource("  "), { model: MATCHER_MODEL });
+  it("defaults to the fine-tuned locator model at a pinned revision", async () => {
+    const { resolveModelSource, MATCHER_MODEL, MATCHER_MODEL_REVISION, STOCK_MODEL } = await import(
+      "../../build/semantic-matcher.js"
+    );
+    const pinned = { model: MATCHER_MODEL, revision: MATCHER_MODEL_REVISION };
+    assert.deepEqual(resolveModelSource(undefined), pinned);
+    assert.deepEqual(resolveModelSource("  "), pinned);
+    assert.notEqual(MATCHER_MODEL, STOCK_MODEL);
+    assert.match(MATCHER_MODEL_REVISION, /^[0-9a-f]{40}$/);
   });
 
   it("treats anything that is not a local directory as a Hub id", async () => {
@@ -261,6 +266,26 @@ describe("resolveModelSource", () => {
     const { SemanticMatcher, MATCHER_MODEL } = await import("../../build/semantic-matcher.js");
     assert.equal(new SemanticMatcher().modelName, MATCHER_MODEL);
     assert.equal(new SemanticMatcher({ model: "org/model" }).modelName, "org/model");
+  });
+});
+
+describe("locatorMinSimilarity", () => {
+  it("uses the default model's own threshold when nothing is configured", async () => {
+    const { locatorMinSimilarity, MATCHER_MODEL_MIN_SIMILARITY } = await import("../../build/semantic-matcher.js");
+    assert.equal(locatorMinSimilarity({}), MATCHER_MODEL_MIN_SIMILARITY);
+  });
+
+  it("leaves the generic default to another model, whose scale is unknown", async () => {
+    const { locatorMinSimilarity, LOCATOR_MODEL_ENV } = await import("../../build/semantic-matcher.js");
+    assert.equal(locatorMinSimilarity({ [LOCATOR_MODEL_ENV]: "Xenova/all-MiniLM-L6-v2" }), undefined);
+  });
+
+  it("prefers a configured threshold over either", async () => {
+    const { locatorMinSimilarity, LOCATOR_MODEL_ENV, LOCATOR_MIN_SIMILARITY_ENV } = await import(
+      "../../build/semantic-matcher.js"
+    );
+    assert.equal(locatorMinSimilarity({ [LOCATOR_MIN_SIMILARITY_ENV]: "0.3" }), 0.3);
+    assert.equal(locatorMinSimilarity({ [LOCATOR_MODEL_ENV]: "org/m", [LOCATOR_MIN_SIMILARITY_ENV]: "0.3" }), 0.3);
   });
 });
 
