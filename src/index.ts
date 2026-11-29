@@ -3,8 +3,8 @@
  * Cartographer – MCP server entry point.
  *
  * Exposes, among others:
- *   crawl_and_analyze   – Crawls a URL and returns AI-generated test
- *                         recommendations.
+ *   crawl_and_analyze   – Crawls a URL and returns test recommendations,
+ *                         scored by a local embedding model (no LLM calls).
  *   get_element_locator – Returns the most stable locator for a described
  *                         element using cached crawl data.
  *   audit_aria          – On request, advises on ARIA that is likely to make

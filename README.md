@@ -16,6 +16,7 @@ Cartographer is an MCP server. Give it a URL and it crawls the site in Chrome, t
 - It runs on your machine and talks to your MCP client (such as Claude Desktop or Claude Code) over stdio.
 - [Selenium](https://www.selenium.dev/) drives a headless Chrome to load pages and read the DOM.
 - Small embedding models score elements and match descriptions. They run locally through [Transformers.js](https://huggingface.co/docs/transformers.js) and are downloaded from Hugging Face on first use. Page content is never sent to a remote model.
+- **No LLM calls while it crawls.** Your assistant makes one tool call and reads one result, whether the crawl covers one page or fifty. It only pays tokens to read that result, so ask for `format: "markdown-summary"` to keep it short. Follow-up lookups such as `get_element_locator` answer from the crawl that has already run.
 
 ---
 
