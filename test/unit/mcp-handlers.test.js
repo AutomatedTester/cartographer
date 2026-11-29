@@ -415,6 +415,148 @@ describe("MCP handlers: workflows by name or ID", () => {
   });
 });
 
+describe("MCP handlers: export_test_cases", () => {
+  const testCase = (id, locator) => ({
+    id,
+    name: `Click ${id}`,
+    description: "",
+    priority: "critical",
+    actionType: "click",
+    locator,
+    preconditions: [],
+    steps: [],
+    expectedResults: [],
+    intentScore: 90,
+    tags: [],
+    sourceElement: { path: "body", tag: "button", locator, intentReasons: [], intentScore: 90 },
+  });
+
+  before(() => {
+    testing.setLastAnalysis({
+      url: "https://shop.test/cart",
+      title: "Cart",
+      highIntentElements: [],
+      generatedTestCases: [testCase("TC_CART_1", "#checkout"), testCase("TC_CART_2", "#empty")],
+      consoleLogs: [],
+    });
+    testing.storeSession("export-session", {
+      sessionId: "export-session",
+      startUrl: "https://shop.test/",
+      pages: [
+        { url: "https://shop.test/a", title: "A", timestamp: 0, highIntentElements: [], consoleLogs: [], generatedTestCases: [testCase("TC_A_1", "#a")] },
+        { url: "https://shop.test/b", title: "B", timestamp: 0, highIntentElements: [], consoleLogs: [], generatedTestCases: [testCase("TC_B_1", "#b")] },
+      ],
+      metadata: { startTime: 0, totalPages: 2, totalElementsAnalyzed: 0, totalHighIntentElements: 0 },
+      sessionState: {},
+      workflows: [],
+    });
+  });
+
+  after(() => testing.setLastAnalysis(null));
+
+  it("requires a language", async () => {
+    const result = await call("export_test_cases", {});
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /language/);
+  });
+
+  it("exports the last analysis", async () => {
+    const result = await call("export_test_cases", { language: "python" });
+    assert.notEqual(result.isError, true);
+    const code = textOf(result);
+    assert.match(code, /def test_tc_cart_1/);
+    assert.match(code, /def test_tc_cart_2/);
+    assert.match(code, /shop\.test\/cart/);
+  });
+
+  it("exports only the requested test IDs", async () => {
+    const code = textOf(await call("export_test_cases", { language: "java", testIds: ["TC_CART_2"] }));
+    assert.match(code, /tcCart2/);
+    assert.doesNotMatch(code, /tcCart1/);
+  });
+
+  it("names unknown test IDs and lists what is available", async () => {
+    const result = await call("export_test_cases", { language: "java", testIds: ["TC_NOPE"] });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /TC_NOPE/);
+    assert.match(textOf(result), /TC_CART_1, TC_CART_2/);
+  });
+
+  it("exports every page of a session against its own URL", async () => {
+    const code = textOf(await call("export_test_cases", { language: "typescript", sessionId: "export-session" }));
+    assert.match(code, /TC_A_1[\s\S]*shop\.test\/a/);
+    assert.match(code, /TC_B_1[\s\S]*shop\.test\/b/);
+  });
+
+  it("reports an unknown session", async () => {
+    const result = await call("export_test_cases", { language: "ruby", sessionId: "missing" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /Session not found: missing/);
+  });
+
+  it("writes to outputPath and returns a summary instead of the code", async () => {
+    const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "cartographer-export-"));
+    try {
+      const result = await call("export_test_cases", { language: "csharp", outputPath: dir });
+      assert.notEqual(result.isError, true);
+      const file = join(dir, "ExportedBiDiTests.cs");
+      assert.equal(textOf(result), `Wrote 2 csharp tests to ${file}`);
+      assert.match(readFileSync(file, "utf8"), /public void TcCart1\(\)/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes to a named file, creating its folder", async () => {
+    const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "cartographer-export-"));
+    try {
+      const file = join(dir, "nested", "checkout_test.py");
+      const result = await call("export_test_cases", { language: "python", testIds: ["TC_CART_1"], outputPath: file });
+      assert.equal(textOf(result), `Wrote 1 python test to ${file}`);
+      assert.match(readFileSync(file, "utf8"), /def test_tc_cart_1/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says when a session has no test cases", async () => {
+    testing.storeSession("empty-session", {
+      sessionId: "empty-session",
+      startUrl: "https://shop.test/",
+      pages: [{ url: "https://shop.test/", title: "", timestamp: 0, highIntentElements: [], consoleLogs: [] }],
+      metadata: { startTime: 0, totalPages: 1, totalElementsAnalyzed: 0, totalHighIntentElements: 0 },
+      sessionState: {},
+      workflows: [],
+    });
+    const result = await call("export_test_cases", { language: "java", sessionId: "empty-session" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /no generated test cases/);
+  });
+
+  it("asks for a crawl when nothing has been analyzed", async () => {
+    testing.setLastAnalysis(null);
+    try {
+      const result = await call("export_test_cases", { language: "java" });
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /Run crawl_and_analyze first/);
+    } finally {
+      testing.setLastAnalysis({ url: "https://shop.test/cart", title: "Cart", highIntentElements: [], consoleLogs: [] });
+    }
+  });
+
+  it("says when the last analysis has no test cases", async () => {
+    const result = await call("export_test_cases", { language: "java" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /no generated test cases/);
+  });
+});
+
 describe("MCP handlers: resilience", () => {
   it("stays responsive after a rejected call", async () => {
     await call("crawl_and_analyze", {});

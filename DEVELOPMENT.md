@@ -59,7 +59,7 @@ The first crawl downloads chromedriver and, inside the page, an embedding model.
 src/
 ├── index.ts                          # MCP server entry point
 │   ├── Initializes MCP server
-│   ├── Registers seven tools
+│   ├── Registers eight tools
 │   └── Main execution flow
 │
 ├── crawler.ts                        # Selenium browser automation
@@ -99,6 +99,11 @@ src/
 │   ├── JSON export
 │   ├── Full Markdown report generation
 │   └── Summary Markdown export
+│
+├── selenium-bidi-exporter.ts         # Test cases → Selenium BiDi suites
+│   ├── SeleniumBiDiExporter class
+│   ├── Java, Python, TypeScript, Ruby, C#
+│   └── JavaScript-error check over the BiDi log module
 │
 ├── test-executor.ts                  # Test execution orchestration
 │   ├── TestExecutor class
@@ -152,6 +157,7 @@ package.json            # Project metadata, scripts, dependencies
 **Output:**
 
 - [src/markdown-exporter.ts](src/markdown-exporter.ts) – Formats results
+- [src/selenium-bidi-exporter.ts](src/selenium-bidi-exporter.ts) – Exports test cases as Selenium WebDriver BiDi suites
 
 **Multi-Page Crawling & Workflows:**
 

@@ -14,6 +14,7 @@ const EXPECTED_TOOLS = [
   "audit_aria",
   "crawl_and_analyze",
   "crawl_multi_page",
+  "export_test_cases",
   "export_workflow_visualization",
   "get_element_locator",
   "get_workflow_by_name",
