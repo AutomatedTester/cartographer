@@ -11,6 +11,31 @@ import {
 } from './types.js';
 import { WebDriver, By, WebElement } from 'selenium-webdriver';
 
+/** How long to wait after clicking a button for it to navigate or open a form. */
+const CLICK_SETTLE_MS = 5000;
+
+/**
+ * Runs in the page after a click. Resolves with "navigated" when the URL
+ * changes (including a single-page app's pushState), "login" when a sign-in
+ * form appears, or "none" when neither happens in time. Checks every 100 ms
+ * inside the page, so the crawler makes one WebDriver call for the whole wait.
+ */
+const WAIT_AFTER_CLICK_SCRIPT = `
+    const done = arguments[arguments.length - 1];
+    const before = arguments[0];
+    const timeoutMs = arguments[1];
+    const started = Date.now();
+    const check = () => {
+        if (location.href !== before) return done({ kind: 'navigated', url: location.href });
+        const password = document.querySelector('input[type="password"]');
+        const user = document.querySelector('input[type="email"], input[type="text"][autocomplete*="user"], input[name="username"]');
+        if (password && user) return done({ kind: 'login', url: location.href });
+        if (Date.now() - started >= timeoutMs) return done({ kind: 'none', url: location.href });
+        setTimeout(check, 100);
+    };
+    check();
+`;
+
 /**
  * Words that mark a link or button as an action rather than a page to look at.
  * Exploring a site must not change it: a crawl with credentials must not sign
@@ -197,12 +222,14 @@ export class MultiPageCrawler {
             const queue: Array<{ url: string; depth: number }> = [
                 { url: this.config.startUrl!, depth: 0 },
             ];
+            // Every URL ever queued. A link that appears on every page (a
+            // footer link, say) is queued once, not once per page.
+            const queued = new Set<string>([this.config.startUrl!]);
             console.error(`[multi-page-crawler] Starting with URL: ${this.config.startUrl}`);
 
             // Stored for the performance summary; actual crawling is serialised
             // because a single WebDriver session can only load one page at a time.
             const concurrencyLimit = this.config.concurrencyLimit ?? 3;
-            const enableMemoryOptimization = this.config.enableMemoryOptimization ?? true;
             while (queue.length > 0) {
                 console.error(`[multi-page-crawler] Queue length: ${queue.length}`);
                 // Check page limit
@@ -228,18 +255,11 @@ export class MultiPageCrawler {
                     this.sessionManager.recordNavigation(crawledUrl, nextUrls);
 
                     for (const nextUrl of nextUrls) {
-                        if (!this.sessionManager.isVisited(nextUrl) && depth + 1 <= this.config.maxDepth!) {
+                        if (!queued.has(nextUrl) && !this.sessionManager.isVisited(nextUrl) && depth + 1 <= this.config.maxDepth!) {
+                            queued.add(nextUrl);
                             queue.push({ url: nextUrl, depth: depth + 1 });
                         }
                     }
-                }
-
-                // Memory optimization: periodic cleanup if enabled
-                if (enableMemoryOptimization && this.sessionManager.getSession().pages.length % 5 === 0) {
-                    this.optimizeMemory();
-                    console.error(
-                        `[multi-page-crawler] Memory optimized (${this.getMemoryUsage().toFixed(1)} MB)`
-                    );
                 }
             }
 
@@ -329,6 +349,11 @@ export class MultiPageCrawler {
             return null;
         }
 
+        // Mark the URL as tried before loading it, so a page that fails (a
+        // timeout, an analysis error) is not retried from every page that
+        // links to it.
+        this.sessionManager.markAsVisited(url);
+
         try {
             console.error(`[multi-page-crawler] Crawling ${url} (depth ${depth})`);
 
@@ -360,7 +385,6 @@ export class MultiPageCrawler {
             };
 
             this.sessionManager.addPage(page);
-            this.sessionManager.markAsVisited(url);
             console.error(`[multi-page-crawler] Added page to session, total pages: ${this.sessionManager.getSession().pages.length}`);
 
             // Handle login form if auto-login is enabled and credentials are available
@@ -525,7 +549,6 @@ export class MultiPageCrawler {
         // Primary: Extract from high-intent navigating elements
         console.error(`[multi-page-crawler] Checking ${page.highIntentElements.length} high-intent elements for navigation`);
         for (const el of page.highIntentElements) {
-            console.error(`[multi-page-crawler]   - ${el.tag} "${el.text}" navigates=${el.navigates} target=${el.navigationTarget}`);
             if (el.navigates && el.navigationTarget) {
                 const target = this.resolveUrl(el.navigationTarget, pageUrl);
                 if (!this.onSite(target)) {
@@ -538,7 +561,6 @@ export class MultiPageCrawler {
                     continue;
                 }
                 targets.add(target);
-                console.error(`[multi-page-crawler]     ✅ Added navigation target: ${el.navigationTarget}`);
             } else if (el.navigates && !el.navigationTarget && el.tag === 'button') {
                 const reason = deniedReason([el.text, el.ariaLabel, el.id], 'click');
                 if (reason) {
@@ -609,7 +631,8 @@ export class MultiPageCrawler {
             return discoveredUrls;
         }
 
-        for (const buttonUrl of pendingClicks) {
+        for (let i = 0; i < pendingClicks.length; i++) {
+            const buttonUrl = pendingClicks[i];
             try {
                 const buttonId = buttonUrl.replace('__button__:', '');
                 const idReason = deniedReason([buttonId], 'click');
@@ -618,6 +641,10 @@ export class MultiPageCrawler {
                     continue;
                 }
                 console.error(`[multi-page-crawler] Attempting to click button: "${buttonId}"`);
+
+                // Read the URL before clicking, so a navigation that lands
+                // quickly is still seen as a change.
+                const beforeUrl = await driver.getCurrentUrl().catch(() => page.url);
 
                 let clicked = false;
 
@@ -707,70 +734,26 @@ export class MultiPageCrawler {
 
                 if (clicked) {
                     console.error(`[multi-page-crawler]   ✅ Button clicked, waiting for navigation or modal...`);
+                    const outcome = await this.waitAfterClick(driver, beforeUrl);
 
-                    // Wait for navigation (max 5 seconds) OR for login form to appear
-                    const startUrl = await driver.getCurrentUrl();
-                    let newUrl = startUrl;
-                    let attempts = 0;
-                    const maxAttempts = 50; // 5 seconds with 100ms intervals
-                    let loginFormDetected = false;
-
-                    while (newUrl === startUrl && attempts < maxAttempts && !loginFormDetected) {
-                        await new Promise(resolve => setTimeout(resolve, 100));
-                        try {
-                            newUrl = await driver.getCurrentUrl();
-
-                            // Check if a login form has appeared (modal/dialog)
-                            const hasPasswordInput = await driver.findElements(By.css('input[type="password"]')).then(els => els.length > 0);
-                            const hasUsernameInput = await driver.findElements(By.css('input[type="email"], input[type="text"][autocomplete*="user"], input[name="username"]')).then(els => els.length > 0);
-
-                            if (hasPasswordInput && hasUsernameInput) {
-                                console.error(`[multi-page-crawler]   🔐 Login form detected after button click!`);
-                                loginFormDetected = true;
-
-                                // Immediately handle login if form appears
-                                console.error(`[multi-page-crawler]   🔐 Attempting to login with detected form...`);
-                                try {
-                                    const loginHandler = new LoginHandler(driver);
-                                    const sessionState = this.sessionManager.getState();
-                                    const username = sessionState.username;
-                                    const password = sessionState.password;
-
-                                    if (username && password && (await this.browserIsOnSite(driver, newUrl))) {
-                                        const result = await loginHandler.performLogin(username, password, newUrl);
-                                        console.error(`[multi-page-crawler]   🔐 Login result: success=${result.success}, reason=${result.reason}`);
-
-                                        if (result.success) {
-                                            this.sessionManager.updateState('lastLoginSuccess', Date.now());
-                                            console.error(`[multi-page-crawler] ✅ Login successful!`);
-
-                                            // Add the authenticated page URL to the queue for further crawling
-                                            const authenticatedUrl = result.currentUrl;
-                                            if (authenticatedUrl && authenticatedUrl !== startUrl) {
-                                                console.error(`[multi-page-crawler]   ➕ Adding authenticated page to crawl queue: ${authenticatedUrl}`);
-                                                discoveredUrls.push(authenticatedUrl);
-                                            }
-                                        } else {
-                                            console.error(`[multi-page-crawler] ❌ Login failed: ${result.reason}`);
-                                        }
-                                    }
-                                } catch (loginError) {
-                                    console.error(`[multi-page-crawler] ❌ Error during login:`, loginError instanceof Error ? loginError.message : loginError);
-                                }
-                            }
-                        } catch (e) {
-                            // Driver might be navigating, try again
+                    if (outcome.kind === 'login') {
+                        console.error(`[multi-page-crawler]   🔐 Login form detected after button click!`);
+                        const authenticatedUrl = await this.loginAfterClick(driver, outcome.url);
+                        if (authenticatedUrl && authenticatedUrl !== beforeUrl) {
+                            console.error(`[multi-page-crawler]   ➕ Adding authenticated page to crawl queue: ${authenticatedUrl}`);
+                            discoveredUrls.push(authenticatedUrl);
                         }
-                        attempts++;
-                    }
-
-                    if (loginFormDetected) {
-                        console.error(`[multi-page-crawler]   ℹ️  Login form was handled after click`);
-                    } else if (newUrl !== startUrl) {
-                        console.error(`[multi-page-crawler]   ✅ Navigation detected: ${newUrl}`);
-                        discoveredUrls.push(newUrl);
+                    } else if (outcome.kind === 'navigated') {
+                        console.error(`[multi-page-crawler]   ✅ Navigation detected: ${outcome.url}`);
+                        discoveredUrls.push(outcome.url);
                     } else {
                         console.error(`[multi-page-crawler]   ? No navigation detected after click`);
+                    }
+
+                    // The next button is on this page, not on wherever the
+                    // click led. Go back before trying it.
+                    if (outcome.kind !== 'none' && i < pendingClicks.length - 1) {
+                        await this.returnTo(driver, beforeUrl);
                     }
                 }
             } catch (error) {
@@ -779,6 +762,73 @@ export class MultiPageCrawler {
         }
 
         return discoveredUrls;
+    }
+
+    /**
+     * Wait for a click to lead somewhere: a new URL, or a sign-in form that
+     * opened in place. The wait runs inside the page, so it costs one
+     * WebDriver round trip rather than one per poll. A full navigation unloads
+     * the page and ends the script with an error; the URL is then read from
+     * the driver instead.
+     */
+    private async waitAfterClick(
+        driver: WebDriver,
+        beforeUrl: string,
+        timeoutMs: number = CLICK_SETTLE_MS
+    ): Promise<{ kind: 'navigated' | 'login' | 'none'; url: string }> {
+        try {
+            const outcome = await driver.executeAsyncScript<{ kind: 'navigated' | 'login' | 'none'; url: string }>(
+                WAIT_AFTER_CLICK_SCRIPT,
+                beforeUrl,
+                timeoutMs
+            );
+            if (outcome && typeof outcome.kind === 'string' && typeof outcome.url === 'string') {
+                return outcome;
+            }
+        } catch {
+            // The page unloaded (a navigation) or the script could not run.
+        }
+        // Give a navigation in flight a moment to commit before deciding.
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const url = await driver.getCurrentUrl().catch(() => beforeUrl);
+            if (url !== beforeUrl) return { kind: 'navigated', url };
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return { kind: 'none', url: beforeUrl };
+    }
+
+    /**
+     * Sign in with the session's credentials on a form a click opened.
+     * Returns the URL the sign-in landed on, or null if it did not succeed.
+     */
+    private async loginAfterClick(driver: WebDriver, url: string): Promise<string | null> {
+        const { username, password } = this.sessionManager.getState();
+        if (!username || !password) return null;
+        if (!(await this.browserIsOnSite(driver, url))) return null;
+        try {
+            const result = await new LoginHandler(driver).performLogin(username, password, url);
+            console.error(`[multi-page-crawler]   🔐 Login result: success=${result.success}, reason=${result.reason}`);
+            if (!result.success) {
+                console.error(`[multi-page-crawler] ❌ Login failed: ${result.reason}`);
+                return null;
+            }
+            this.sessionManager.updateState('lastLoginSuccess', Date.now());
+            console.error(`[multi-page-crawler] ✅ Login successful!`);
+            return result.currentUrl || null;
+        } catch (loginError) {
+            console.error(`[multi-page-crawler] ❌ Error during login:`, loginError instanceof Error ? loginError.message : loginError);
+            return null;
+        }
+    }
+
+    /** Load `url` again if the browser has left it. Failures are logged, not thrown. */
+    private async returnTo(driver: WebDriver, url: string): Promise<void> {
+        try {
+            if ((await driver.getCurrentUrl()) === url) return;
+            await driver.get(url);
+        } catch (error) {
+            console.error(`[multi-page-crawler]   Could not return to ${url}:`, error instanceof Error ? error.message : error);
+        }
     }
 
     /**
@@ -897,47 +947,5 @@ export class MultiPageCrawler {
         }
 
         return true; // No include patterns, so accept
-    }
-
-    /**
-     * Optimize memory by cleaning up non-essential data in pages
-     */
-    private optimizeMemory(): void {
-        const session = this.sessionManager.getSession();
-        const enableOptimization = this.config.enableMemoryOptimization ?? true;
-
-        if (!enableOptimization) return;
-
-        // Optionally strip raw HTML if not needed
-        for (const page of session.pages) {
-            // Remove metadata that's not essential for workflow analysis
-            if (page.highIntentElements) {
-                // Keep only essential element properties
-                page.highIntentElements = page.highIntentElements.map((el) => ({
-                    ...el,
-                    // Could strip detailed attributes here if needed
-                }));
-            }
-        }
-
-        // Trigger garbage collection if available
-        if (global.gc) {
-            try {
-                global.gc();
-            } catch (e) {
-                // Gracefully handle if gc is not exposed
-            }
-        }
-    }
-
-    /**
-     * Get current memory usage in MB
-     */
-    private getMemoryUsage(): number {
-        if (typeof process !== 'undefined' && process.memoryUsage) {
-            const usage = process.memoryUsage();
-            return usage.heapUsed / 1024 / 1024; // Convert to MB
-        }
-        return 0;
     }
 }

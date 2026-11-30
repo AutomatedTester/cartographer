@@ -126,6 +126,16 @@ describe("SessionManager visit tracking", () => {
     );
   });
 
+  it("records a link found twice on the same page once", () => {
+    const mgr = new SessionManager(config.startUrl, config);
+    mgr.addPage(page("https://shop.test/a"));
+    mgr.recordNavigation("https://shop.test/a", ["https://shop.test/cart", "https://shop.test/cart"]);
+    mgr.recordNavigation("https://shop.test/a", ["https://shop.test/cart"]);
+
+    assert.equal(mgr.navigationGraph.get("https://shop.test/a").size, 1);
+    assert.deepEqual(mgr.getUnvisitedLinks(), ["https://shop.test/cart"]);
+  });
+
   it("only reports links whose source page was added to the session", () => {
     // getUnvisitedLinks() walks session.pages, so navigation recorded for a
     // page that was never added is invisible. MultiPageCrawler relies on this

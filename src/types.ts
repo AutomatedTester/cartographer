@@ -399,7 +399,7 @@ export interface MultiPageCrawlConfig {
     concurrencyLimit?: number;
     /** Enable workflow detection caching (default: true) */
     enableWorkflowCaching?: boolean;
-    /** Enable memory optimizations (default: true) */
+    /** No longer has any effect; kept so existing callers still type-check. @deprecated */
     enableMemoryOptimization?: boolean;
     /** Credentials for login automation (optional) */
     credentials?: {

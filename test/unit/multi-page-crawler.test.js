@@ -622,6 +622,53 @@ describe("MultiPageCrawler: failure handling", () => {
   });
 });
 
+describe("MultiPageCrawler: each url is tried once", () => {
+  it("does not retry a failed url that every page links to", async () => {
+    // A broken footer link appears on every page. Before, a failure left the
+    // url unvisited, so each page queued it again and the crawl paid the full
+    // load and analysis timeouts once per page.
+    const footer = "https://shop.test/broken-footer";
+    let attempts = 0;
+    const { crawler, fake } = build(
+      {},
+      {
+        pages: {
+          "https://shop.test/": pageWith(["https://shop.test/a", "https://shop.test/b", footer]),
+          "https://shop.test/a": pageWith([footer]),
+          "https://shop.test/b": pageWith([footer]),
+          [footer]: () => {
+            attempts += 1;
+            throw new Error("timed out");
+          },
+        },
+      }
+    );
+
+    const result = await crawler.crawl();
+
+    assert.equal(attempts, 1);
+    assert.equal(fake.requested.filter((r) => r.url === footer).length, 1);
+    assert.equal(result.crawlErrors.length, 1);
+  });
+
+  it("queues a url linked from several pages only once", async () => {
+    const lines = [];
+    console.error = (...args) => lines.push(args.join(" "));
+    const shared = "https://shop.test/shared";
+    await crawledUrls(
+      {},
+      {
+        pages: {
+          "https://shop.test/": pageWith(["https://shop.test/a", "https://shop.test/b", shared]),
+          "https://shop.test/a": pageWith([shared]),
+          "https://shop.test/b": pageWith([shared]),
+        },
+      }
+    );
+    assert.equal(lines.filter((l) => l.includes(`Crawling ${shared} at depth`)).length, 1);
+  });
+});
+
 describe("MultiPageCrawler: result summary", () => {
   it("counts pages, elements and workflows", async () => {
     const { crawler } = build(
@@ -854,10 +901,9 @@ describe("MultiPageCrawler: button navigation", () => {
     };
   }
 
-  // The crawler reads the "before" url *after* issuing the click, then polls
-  // for it to change. A fake that updates synchronously on click would make
-  // before and after identical and the poll would spin for its full 5s budget.
-  // So navigation lands one read later, as it does in a real browser.
+  // These fakes have no executeAsyncScript, so the crawler falls back to
+  // reading the url from the driver after the click. Navigation lands one read
+  // later, as it can in a real browser.
   it("queues a url discovered by clicking a targetless button", async () => {
     let currentUrl = "https://shop.test/";
     let pendingUrl = null;
@@ -968,6 +1014,87 @@ describe("MultiPageCrawler: button navigation", () => {
 
     await crawler.crawl();
     assert.deepEqual(fake.requested.map((r) => r.url), ["https://shop.test/"]);
+  });
+});
+
+describe("MultiPageCrawler: waiting after a click", () => {
+  function navButton(id) {
+    return { tag: "button", locator: `#${id}`, id, text: id, intentScore: 80, intentReasons: [], navigates: true };
+  }
+
+  it("waits in the page with one script call, then goes back before the next button", async () => {
+    let currentUrl = "https://shop.test/";
+    const calls = { asyncScripts: 0, urlReads: 0, gets: [] };
+    const destinations = { first: "https://shop.test/one", second: "https://shop.test/two" };
+    const driver = {
+      async findElement(by) {
+        const id = String(by.value ?? by).replace(/^\*\[id="(.*)"\]$/, "$1").replace(/^#/, "");
+        return { click: async () => { currentUrl = destinations[id] ?? currentUrl; } };
+      },
+      async findElements() { return []; },
+      actions() {
+        return { move: () => ({ perform: async () => {} }), click: () => ({ perform: async () => {} }) };
+      },
+      async getCurrentUrl() {
+        calls.urlReads += 1;
+        return currentUrl;
+      },
+      async executeAsyncScript(_script, before) {
+        calls.asyncScripts += 1;
+        return currentUrl === before ? { kind: "none", url: currentUrl } : { kind: "navigated", url: currentUrl };
+      },
+      async get(url) {
+        calls.gets.push(url);
+        currentUrl = url;
+      },
+      async executeScript() { return null; },
+    };
+
+    const { crawler, fake } = build(
+      {},
+      {
+        driver,
+        pages: {
+          "https://shop.test/": { title: "Home", consoleLogs: [], highIntentElements: [navButton("first"), navButton("second")] },
+        },
+      }
+    );
+
+    await crawler.crawl();
+
+    assert.equal(calls.asyncScripts, 2, "one in-page wait per click");
+    assert.deepEqual(calls.gets, ["https://shop.test/"], "went back once, between the two clicks");
+    assert.deepEqual(fake.requested.map((r) => r.url), [
+      "https://shop.test/",
+      "https://shop.test/one",
+      "https://shop.test/two",
+    ]);
+  });
+
+  it("reads the url from the driver when a navigation ends the in-page wait", async () => {
+    let currentUrl = "https://shop.test/";
+    const driver = {
+      async findElement() {
+        return { click: async () => { currentUrl = "https://shop.test/next"; } };
+      },
+      async findElements() { return []; },
+      actions() {
+        return { move: () => ({ perform: async () => {} }), click: () => ({ perform: async () => {} }) };
+      },
+      async getCurrentUrl() { return currentUrl; },
+      async executeAsyncScript() {
+        throw new Error("javascript error: document unloaded while waiting for result");
+      },
+      async executeScript() { return null; },
+    };
+    const { crawler, fake } = build(
+      {},
+      { driver, pages: { "https://shop.test/": { title: "Home", consoleLogs: [], highIntentElements: [navButton("go")] } } }
+    );
+
+    await crawler.crawl();
+
+    assert.deepEqual(fake.requested.map((r) => r.url), ["https://shop.test/", "https://shop.test/next"]);
   });
 });
 

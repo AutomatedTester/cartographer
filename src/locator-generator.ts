@@ -82,7 +82,7 @@ export class LocatorGenerator {
   ): GeneratedLocator {
     // Step 1: Extract keywords from description
     const keywords = this.extractKeywords(description);
-    console.log(`[locator] Searching for: "${description}" → keywords: [${keywords.join(', ')}]`);
+    console.error(`[locator] Searching for: "${description}" → keywords: [${keywords.join(', ')}]`);
 
     if (similarities && similarities.length === elements.length) {
       return this.generateWithSimilarity(keywords, elements, similarities);
@@ -101,7 +101,7 @@ export class LocatorGenerator {
     const matches = this.findMatches(keywords, elements);
 
     if (matches.length === 0) {
-      console.log(`[locator] No matches found for keywords: [${keywords.join(', ')}]`);
+      console.error(`[locator] No matches found for keywords: [${keywords.join(', ')}]`);
       return {
         selector: '*',
         type: 'css',
@@ -112,7 +112,7 @@ export class LocatorGenerator {
 
     // Step 3: Pick best match
     const best = matches[0];
-    console.log(`[locator] Best match: ${best.element.tag} (score: ${best.score})`);
+    console.error(`[locator] Best match: ${best.element.tag} (score: ${best.score})`);
 
     // Step 4: Generate and return selector
     return { ...this.generateSelector(best, keywords), matchedBy: 'keyword' };
@@ -160,7 +160,7 @@ export class LocatorGenerator {
     }
 
     const match = best;
-    console.log(
+    console.error(
       `[locator] Best match: ${match.element.tag} (similarity: ${match.similarity.toFixed(2)}, keyword score: ${match.keyword})`
     );
     const locator = this.generateSelector(match, keywords);
