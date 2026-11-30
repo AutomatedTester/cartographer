@@ -1,6 +1,7 @@
 /**
- * Behavioural coverage for DomAnalyzer.analyzeCurrentPage: metrics, the
- * heuristic fallback path, and the batching introduced for large DOMs.
+ * Behavioural coverage for DomAnalyzer.analyzeCurrentPage, which runs in the
+ * crawled page. It loads no model: it returns every candidate element, and
+ * the server merges and sorts them (see element-deduplicator.test.js).
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +12,6 @@ import {
   node,
   setPageBody,
 } from "../helpers/analyzer-harness.js";
-import { configureStub, stubState } from "../helpers/transformers-stub.js";
 
 let restoreGlobals = () => {};
 
@@ -43,19 +43,14 @@ function buildPage(buttonCount) {
   return nodes;
 }
 
-async function analyze({ globals = {}, stub = {}, body, ...args } = {}) {
+async function analyze({ globals = {}, body, ...args } = {}) {
   restoreGlobals = installBrowserGlobals(globals);
-  configureStub(stub);
   const unmute = muteConsole();
   try {
     const { DomAnalyzer } = await loadAnalyzerModule();
     const analyzer = new DomAnalyzer();
-    await analyzer.init({ modelLoadTimeoutMs: 2000 });
     setPageBody(body ?? buildPage(3));
-    const result = await analyzer.analyzeCurrentPage(
-      args.intentThreshold ?? 25,
-      args.maxBatchSize ?? 50
-    );
+    const result = await analyzer.analyzeCurrentPage(args.intentThreshold ?? 25);
     return { analyzer, result };
   } finally {
     unmute();
@@ -91,179 +86,54 @@ describe("analyzeCurrentPage result shape", () => {
     assert.deepEqual(result.highIntentElements, []);
   });
 
-  it("populates metrics with the device actually used", async () => {
-    const { result } = await analyze({ globals: { webnn: true } });
+  it("leaves the model fields of the metrics for the server to fill in", async () => {
+    const { result } = await analyze();
 
     assert.ok(result.metrics, "metrics should be present");
-    assert.equal(result.metrics.device, "webnn");
-    assert.equal(typeof result.metrics.modelLoadTime, "number");
-    assert.equal(typeof result.metrics.analysisTime, "number");
-    assert.equal(typeof result.metrics.deduplicationTime, "number");
-    assert.ok(result.metrics.elementsAnalyzed >= 1);
-    assert.ok(result.metrics.modelLoadTime >= 0);
-  });
-
-  it("reports device 'none' when no ML backend loaded", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { failDevices: ["webgpu", "wasm"] },
-    });
-
     assert.equal(result.metrics.device, "none");
+    assert.equal(result.metrics.modelLoadTime, 0);
+    assert.equal(result.metrics.deduplicationTime, 0);
+    assert.equal(typeof result.metrics.analysisTime, "number");
+    assert.ok(result.metrics.elementsAnalyzed >= 1);
+    assert.equal(result.metrics.elementsClustered, result.highIntentElements.length);
   });
 
-  it("reports zero LLM tokens on the ML path", async () => {
-    const { result } = await analyze({ globals: { webnn: true } });
+  it("reports zero LLM tokens", async () => {
+    const { result } = await analyze();
     assert.equal(result.metrics.tokensUsed, 0);
   });
 
-  it("reports zero LLM tokens on the heuristic path", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { failDevices: ["webgpu", "wasm"] },
-    });
-    assert.equal(result.metrics.tokensUsed, 0);
+  it("leaves test-case generation to the server", async () => {
+    const { result } = await analyze();
+    assert.deepEqual(result.generatedTestCases, []);
   });
 });
 
-describe("analyzeCurrentPage heuristic fallback", () => {
-  it("still returns high-intent elements with no ML backend available", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { failDevices: ["webgpu", "wasm"] },
-      body: buildPage(4),
-    });
-
-    assert.ok(
-      result.highIntentElements.length > 0,
-      "heuristic scoring should still surface the buttons"
-    );
-    assert.equal(stubState().calls.filter((c) => c.device === "wasm").length, 1);
-  });
-
-  it("computes no embeddings when running heuristically", async () => {
-    await analyze({
-      globals: { webnn: false },
-      stub: { failDevices: ["webgpu", "wasm"] },
-      body: buildPage(10),
-    });
-
-    // Only the three failed pipeline construction attempts, no per-element work.
-    assert.deepEqual(
-      stubState().calls.map((c) => c.device),
-      ["webgpu", "wasm"]
-    );
-  });
-});
-
-describe("analyzeCurrentPage batching", () => {
-  it("processes a large DOM without dropping elements", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      body: buildPage(120),
-      maxBatchSize: 25,
-    });
-
-    assert.ok(
-      result.metrics.elementsAnalyzed >= 120,
-      `expected >=120 analyzed, got ${result.metrics.elementsAnalyzed}`
-    );
-    assert.ok(result.highIntentElements.length > 0);
-  });
-
-  it("produces the same elements whether or not batching kicks in", async () => {
-    const body = buildPage(60);
-
-    const batched = await analyze({
-      globals: { webnn: false },
-      body,
-      maxBatchSize: 10,
-    });
-    restoreGlobals();
-
-    const unbatched = await analyze({
-      globals: { webnn: false },
-      body,
-      maxBatchSize: 1000,
-    });
-
-    assert.equal(
-      batched.result.highIntentElements.length,
-      unbatched.result.highIntentElements.length,
-      "batch size must not change which elements survive"
-    );
-  });
-});
-
-describe("analyzeCurrentPage semantic deduplication", () => {
-  // Non-form elements (role=button divs here) are merged when their
-  // embeddings say they are the same thing; buttons, links and inputs never are.
+describe("analyzeCurrentPage candidates", () => {
   const roleButton = (id, text) =>
     node("div", { id, text, attrs: { role: "button", tabindex: "0" } });
 
-  /** Unit vectors keyed by which label a description mentions. */
-  const byLabel = (text) => {
-    if (text.includes("Add to cart")) return [1, 0, 0];
-    if (text.includes("Add to bag")) return [0.99, 0.14, 0]; // cosine ~0.99
-    if (text.includes("Wishlist")) return [0, 1, 0];
-    return [0, 0, 1];
-  };
-
-  it("asks the model for one mean-pooled, normalised vector per description", async () => {
-    await analyze({
-      globals: { webnn: false },
-      body: [roleButton("a", "Add to cart"), roleButton("b", "Wishlist")],
+  it("returns near-identical elements unmerged, in document order", async () => {
+    const { result } = await analyze({
+      body: [roleButton("cart-1", "Add to cart"), roleButton("cart-2", "Add to cart"), roleButton("wish", "Wishlist")],
     });
 
-    const calls = stubState().embedCalls;
-    assert.ok(calls.length >= 2, "expected an embedding per candidate");
-    for (const call of calls) {
-      assert.deepEqual(call.options, { pooling: "mean", normalize: true });
-    }
+    assert.deepEqual(result.highIntentElements.map((e) => e.id), ["cart-1", "cart-2", "wish"]);
   });
 
-  it("merges non-form elements whose embeddings are near-identical", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { embedding: byLabel },
-      body: [
-        roleButton("cart-1", "Add to cart"),
-        roleButton("cart-2", "Add to bag"),
-        roleButton("wish", "Wishlist"),
-      ],
-    });
+  it("keeps every element of a large page", async () => {
+    const { result } = await analyze({ body: buildPage(120) });
 
-    const ids = result.highIntentElements.map((e) => e.id).sort();
-    assert.deepEqual(ids, ["cart-1", "wish"]);
+    assert.ok(result.metrics.elementsAnalyzed >= 120);
+    assert.equal(result.highIntentElements.filter((e) => e.tag === "button").length, 120);
   });
 
-  it("keeps non-form elements whose embeddings differ", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { embedding: byLabel },
-      body: [roleButton("cart", "Add to cart"), roleButton("wish", "Wishlist")],
-    });
-
-    assert.equal(result.highIntentElements.length, 2);
-  });
-
-  it("never merges real buttons, however similar", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { embedding: [1, 0, 0] },
-      body: buildPage(4),
-    });
-
-    assert.equal(result.highIntentElements.filter((e) => e.tag === "button").length, 4);
-  });
-
-  it("keeps elements whose embedding came back empty", async () => {
-    const { result } = await analyze({
-      globals: { webnn: false },
-      stub: { embedding: [] },
-      body: [roleButton("a", "Add to cart"), roleButton("b", "Add to cart")],
-    });
-
-    assert.equal(result.highIntentElements.length, 2);
+  it("ships a bundle small enough to inject into every page", async () => {
+    // Merging moved to the server. The bundle with Transformers.js in it was
+    // about 2 MB, and every page paid to parse it; this fails if the model
+    // library is pulled back into the page.
+    const { stat } = await import("node:fs/promises");
+    const { size } = await stat(new URL("../../build/analyzer.browser.js", import.meta.url));
+    assert.ok(size < 100_000, `analyzer.browser.js is ${size} bytes`);
   });
 });

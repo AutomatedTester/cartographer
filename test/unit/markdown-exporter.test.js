@@ -113,6 +113,14 @@ describe("MarkdownExporter.exportFull", () => {
     }
   });
 
+  it("says the model ran in the server when the device is cpu", () => {
+    const md = MarkdownExporter.exportFull(
+      analysisResult({ metrics: { device: "cpu", tokensUsed: 0 } })
+    );
+    assert.match(md, /\*\*Analysis Device:\*\* CPU \(local model in the server/);
+    assert.doesNotMatch(md, /browser-side ML/);
+  });
+
   it("does not claim ML inference when the heuristic fallback ran", () => {
     const md = MarkdownExporter.exportFull(
       analysisResult({ metrics: { device: "none", tokensUsed: 0 } })

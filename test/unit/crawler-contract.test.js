@@ -16,6 +16,7 @@ import {
   loadFailureMessage,
   chromeSandboxDisabled,
 } from "../../build/crawler.js";
+import { ElementDeduplicator } from "../../build/element-deduplicator.js";
 
 const REQUIRED_METHODS = [
   "init",
@@ -268,5 +269,117 @@ describe("chromeSandboxDisabled", () => {
 
   it("turns it off as root, where Chrome will not start with it", () => {
     assert.equal(chromeSandboxDisabled({}, 0), true);
+  });
+});
+
+describe("SiteCrawler merges elements in the server", () => {
+  // The page returns every candidate; the server merges, sorts, generates the
+  // test cases and only then injects handlers for what survived.
+  const candidate = (id, tag, text, intentScore) => ({
+    path: `body > ${tag}#${id}`,
+    tag,
+    id,
+    text,
+    locator: `#${id}`,
+    intentScore,
+    intentReasons: ["role=button"],
+  });
+
+  function analysingDriver(pageResult) {
+    const handlerScripts = [];
+    const driver = {
+      manage: () => ({
+        setTimeouts: async () => {},
+        logs: () => ({ get: async () => [] }),
+      }),
+      get: async () => {},
+      getCurrentUrl: async () => pageResult.url,
+      executeScript: async (script) => {
+        if (script === "return window.location.href") return pageResult.url;
+        if (script === "return navigator.webmcp?.registeredTools || [];") return [];
+        if (typeof script === "string" && script.includes("webmcp")) handlerScripts.push(script);
+        return null;
+      },
+      executeAsyncScript: async () => structuredClone(pageResult),
+    };
+    return { driver, handlerScripts };
+  }
+
+  const pageResult = {
+    url: "https://shop.test/",
+    title: "Shop",
+    highIntentElements: [
+      candidate("cart-1", "div", "Add to cart", 50),
+      candidate("cart-2", "div", "Add to bag", 55),
+      candidate("signin", "button", "Sign in", 90),
+    ],
+    generatedTestCases: [],
+    consoleLogs: [],
+    metrics: {
+      device: "none",
+      modelLoadTime: 0,
+      analysisTime: 3,
+      deduplicationTime: 0,
+      elementsAnalyzed: 10,
+      elementsClustered: 3,
+      tokensUsed: 0,
+    },
+  };
+
+  const embedding = (text) => (text.includes("Add to") ? [1, 0] : [0, 1]);
+
+  async function analyse(deduplicator) {
+    const crawler = new SiteCrawler(deduplicator);
+    const { driver, handlerScripts } = analysingDriver(pageResult);
+    crawler.driver = driver;
+    const saved = console.error;
+    console.error = () => {};
+    try {
+      return { result: await crawler.crawlAndAnalyze("https://shop.test/"), handlerScripts };
+    } finally {
+      console.error = saved;
+    }
+  }
+
+  it("merges near-identical elements, sorts by intent and records the model", async () => {
+    const dedup = new ElementDeduplicator({ loadEmbedder: async () => async (texts) => texts.map(embedding) });
+    const { result } = await analyse(dedup);
+
+    assert.deepEqual(result.highIntentElements.map((e) => e.id), ["signin", "cart-1"]);
+    assert.equal(result.metrics.device, "cpu");
+    assert.equal(result.metrics.elementsClustered, 2);
+    assert.equal(result.metrics.analysisTime, 3, "the page's own timings are kept");
+  });
+
+  it("generates test cases for the merged elements", async () => {
+    const dedup = new ElementDeduplicator({ loadEmbedder: async () => async (texts) => texts.map(embedding) });
+    const { result } = await analyse(dedup);
+
+    assert.ok(result.generatedTestCases.length > 0);
+    const sources = new Set(result.generatedTestCases.map((tc) => tc.sourceElement?.id));
+    assert.ok(sources.has("signin"), `expected a test for the sign-in button, got ${[...sources]}`);
+    assert.equal(sources.has("cart-2"), false, "no test for the merged-away element");
+  });
+
+  it("scores heuristically when the model is off", async () => {
+    const { result } = await analyse(new ElementDeduplicator({ disabled: true }));
+    assert.equal(result.metrics.device, "none");
+    assert.ok(result.highIntentElements.length > 0);
+  });
+
+  it("leaves a failed analysis alone", async () => {
+    let calls = 0;
+    const dedup = new ElementDeduplicator({
+      loadEmbedder: async () => async (texts) => {
+        calls += 1;
+        return texts.map(embedding);
+      },
+    });
+    const crawler = new SiteCrawler(dedup);
+    const { driver } = analysingDriver({ ...pageResult, highIntentElements: [], error: "boom" });
+    crawler.driver = driver;
+    const result = await crawler.crawlAndAnalyze("https://shop.test/");
+    assert.equal(result.error, "boom");
+    assert.equal(calls, 0);
   });
 });

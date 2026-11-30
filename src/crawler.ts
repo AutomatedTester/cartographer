@@ -9,11 +9,17 @@ import { SemanticHandlerGenerator } from "./webmcp-semantic-handlers.js";
 import { collectAriaSnapshot } from "./aria-collector.js";
 import { ARIA_ROLES, auditAriaSnapshot, failedAriaAudit } from "./aria-auditor.js";
 import { envSetting } from "./env.js";
+import { ElementDeduplicator, sharedDeduplicator } from "./element-deduplicator.js";
+import { TestCaseGenerator } from "./test-case-generator.js";
 
 export interface CrawlAnalyzeOptions {
   scriptTimeoutMs?: number;
   pageLoadTimeoutMs?: number;
   analyzerTimeoutMs?: number;
+  /**
+   * Longest this page waits for the de-duplication model to load before it
+   * is scored heuristically. The model loads in the server, once per process.
+   */
   analyzerInitTimeoutMs?: number;
   /** Attach an ARIA advisory report. Off unless asked for. */
   ariaAudit?: boolean;
@@ -67,9 +73,21 @@ export class SiteCrawler {
   private driver: WebDriver | null = null;
   private biDiEnabled: boolean = false;
   private userDataDir: string | null = null;
+  private readonly deduplicator: ElementDeduplicator;
+
+  /**
+   * @param deduplicator merges near-identical elements in the server. Defaults
+   *   to the process-wide one, so every crawl shares one loaded model.
+   */
+  constructor(deduplicator: ElementDeduplicator = sharedDeduplicator()) {
+    this.deduplicator = deduplicator;
+  }
 
   /** Build and launch a headless Chrome driver with BiDi enabled. */
   async init(): Promise<void> {
+    // Load the model while Chrome starts and the first page loads.
+    this.deduplicator.warmUp();
+
     const options = new chrome.Options();
 
     // A dedicated throwaway profile per crawler instance, so concurrent crawls
@@ -174,11 +192,9 @@ export class SiteCrawler {
   }
 
   /**
-   * Navigate to a URL, inject the analyzer bundle, run the ML analysis
-   * inside the page, and return the result.
-   *
-   * The async script timeout is raised to 120 s to account for model
-   * download time on the first run.
+   * Navigate to a URL, inject the analyzer bundle to read the page's
+   * elements, then merge near-identical ones and generate test cases here in
+   * the server, where the model is loaded once per process.
    */
   async crawlAndAnalyze(
     url: string,
@@ -192,11 +208,10 @@ export class SiteCrawler {
     const scriptTimeoutMs = options.scriptTimeoutMs ?? 120_000;
     const pageLoadTimeoutMs = options.pageLoadTimeoutMs ?? 60_000;
     const analyzerTimeoutMs = options.analyzerTimeoutMs ?? 90_000;
-    // Per-device model load timeout (default 5s) — init() fast-fails each backend
-    // and falls back to heuristics, completing well inside the outer watchdog.
+    // How long this page waits for the de-duplication model (default 5 s).
     const analyzerInitTimeoutMs = options.analyzerInitTimeoutMs ?? 5_000;
 
-    // Raise async-script timeout to handle model download on first run.
+    // The analysis script waits on its own watchdog, so allow it that long.
     await this.driver.manage().setTimeouts({
       script: scriptTimeoutMs,
       pageLoad: pageLoadTimeoutMs,
@@ -213,7 +228,6 @@ export class SiteCrawler {
       const callback = arguments[arguments.length - 1];
       const intentThreshold = arguments[0];
       const analyzerTimeoutMs = arguments[1];
-      const analyzerInitTimeoutMs = arguments[2];
       let done = false;
 
       const finish = (payload) => {
@@ -236,26 +250,9 @@ export class SiteCrawler {
         });
       }, analyzerTimeoutMs);
 
-      const withTimeout = (promise, ms, label) =>
-        Promise.race([
-          promise,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(label + ' timed out after ' + ms + 'ms')), ms)
-          ),
-        ]);
-
       (async () => {
         try {
           const analyzer = new window.DomAnalyzerBundle.DomAnalyzer();
-          // Give init() generously more time than the per-device inner timeout
-          // (devices × inner timeout + slack) so the heuristic fallback can run.
-          const numDevices = 3; // webnn, webgpu, wasm
-          const initOuterMs = analyzerInitTimeoutMs * numDevices + 5000;
-          await withTimeout(
-            analyzer.init({ modelLoadTimeoutMs: analyzerInitTimeoutMs }),
-            initOuterMs,
-            'Analyzer initialization'
-          );
           const result = await analyzer.analyzeCurrentPage(intentThreshold);
           finish(result);
         } catch (err) {
@@ -271,9 +268,12 @@ export class SiteCrawler {
       })();
     `,
       intentThreshold,
-      analyzerTimeoutMs,
-      analyzerInitTimeoutMs
+      analyzerTimeoutMs
     );
+
+    if (!result.error) {
+      await this.dedupeInServer(result, analyzerInitTimeoutMs);
+    }
 
     // Inject semantic webmcp tool handlers for the discovered high-intent elements
     if (result.highIntentElements && result.highIntentElements.length > 0) {
@@ -298,6 +298,24 @@ export class SiteCrawler {
     }
 
     return result;
+  }
+
+  /**
+   * Merge the page's near-identical elements, sort them by intent, generate
+   * test cases, and record how the model was used. Runs before the semantic
+   * handlers are injected, so they are generated for the merged elements.
+   */
+  private async dedupeInServer(result: AnalysisResult, modelLoadTimeoutMs: number): Promise<void> {
+    const outcome = await this.deduplicator.dedupe(result.highIntentElements ?? [], modelLoadTimeoutMs);
+    const elements = [...outcome.elements].sort((a, b) => b.intentScore - a.intentScore);
+    result.highIntentElements = elements;
+    result.generatedTestCases = TestCaseGenerator.generate(elements, result.title);
+    if (result.metrics) {
+      result.metrics.device = outcome.device;
+      result.metrics.modelLoadTime = outcome.modelLoadTime;
+      result.metrics.deduplicationTime = outcome.deduplicationTime;
+      result.metrics.elementsClustered = elements.length;
+    }
   }
 
   /**

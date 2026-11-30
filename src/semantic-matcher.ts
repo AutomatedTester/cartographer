@@ -23,7 +23,7 @@ export type Embedder = (texts: string[]) => Promise<number[][]>;
 
 /**
  * The stock sentence model: what the locator model was fine-tuned from, and
- * what DomAnalyzer still uses in the page.
+ * what the element deduplicator uses.
  */
 export const STOCK_MODEL = "Xenova/all-MiniLM-L6-v2";
 
@@ -281,15 +281,18 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 /* node:coverage disable */
 export async function loadTransformersEmbedder(source: ModelSource): Promise<Embedder> {
   const { pipeline, env } = await import("@huggingface/transformers");
-  if (source.localModelPath) {
-    // A local model must not silently fall back to a same-named Hub repo.
-    env.localModelPath = source.localModelPath;
-    env.allowLocalModels = true;
-    env.allowRemoteModels = false;
-  }
   // q8 is the ~23MB quantised build (onnx/model_quantized.onnx); plenty for
   // ranking a page's elements.
-  const options = source.revision ? { dtype: "q8", revision: source.revision } : { dtype: "q8" };
+  const options: Record<string, unknown> = { dtype: "q8" };
+  if (source.revision) options.revision = source.revision;
+  if (source.localModelPath) {
+    env.localModelPath = source.localModelPath;
+    env.allowLocalModels = true;
+    // A local model must not silently fall back to a same-named Hub repo.
+    // Asked per load rather than by turning remote models off for the whole
+    // process, which would also stop the de-duplication model downloading.
+    options.local_files_only = true;
+  }
   const extractor = await (pipeline as any)("feature-extraction", source.model, options);
   return async (texts: string[]) => {
     const output = await extractor(texts, { pooling: "mean", normalize: true });

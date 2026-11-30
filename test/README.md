@@ -36,7 +36,7 @@ What is measured is `build/**`, minus three things that would distort it:
 | Excluded | Why |
 |---|---|
 | `build/test/**` | `analyzer-stubbed.mjs` is the esbuild bundle the analyzer harness generates — test scaffolding, not product code, and its line numbers do not map back to `src/` |
-| `build/analyzer.browser.js` | the 2.1 MB IIFE bundle, a second copy of `analyzer.ts` |
+| `build/analyzer.browser.js` | the IIFE bundle injected into pages, a second copy of `analyzer.ts` |
 | `build/types.js` | type declarations, nothing executable |
 
 Measure only what a PR can be asked to fix. A number computed over bundles is
@@ -108,9 +108,10 @@ number derived from it is meaningless.
 - `helpers/fake-dom.js` executes generated browser handlers, so handler tests
   can assert that the right element was clicked rather than that the emitted
   string contains `.click()`.
-- `helpers/analyzer-harness.js` bundles `analyzer.ts` with a stubbed
-  Transformers.js, so device negotiation and dtype are observable without
-  downloading a model.
+- `helpers/analyzer-harness.js` bundles `analyzer.ts` for Node and installs
+  the browser globals it reads, so in-page scoring runs against a stand-in
+  page. The model runs in the server; `ElementDeduplicator` takes an injected
+  embedder, so its tests download nothing.
 - `helpers/fake-indexeddb.js` is an in-memory IndexedDB covering what
   `EmbeddingCache` touches, with injectable faults (`failOpen`, `failGet`, …)
   so the degrade-quietly paths are reachable.
