@@ -674,3 +674,34 @@ describe("run_critical_tests Markdown report", () => {
     assert.equal((md.match(/FAIL - /g) || []).length, 1, "only the real failure is marked FAIL");
   });
 });
+
+// Last in the file: filling the store evicts sessions other tests seeded.
+describe("stored crawl sessions", () => {
+  const emptySession = (sessionId) => ({
+    sessionId,
+    startUrl: "https://x.test/",
+    pages: [],
+    metadata: { startTime: 0, totalPages: 0, totalElementsAnalyzed: 0, totalHighIntentElements: 0 },
+    sessionState: {},
+    workflows: [],
+  });
+
+  it("keeps at most MAX_SESSIONS, dropping the oldest first", () => {
+    const ids = Array.from({ length: testing.MAX_SESSIONS + 1 }, (_, i) => `cap-${i}`);
+    for (const id of ids) testing.storeSession(id, emptySession(id));
+
+    assert.equal(testing.hasSession("cap-0"), false, "the oldest was evicted");
+    assert.equal(testing.hasSession("cap-1"), true);
+    assert.equal(testing.hasSession(ids.at(-1)), true);
+  });
+
+  it("counts a re-stored session as new", () => {
+    const ids = Array.from({ length: testing.MAX_SESSIONS }, (_, i) => `again-${i}`);
+    for (const id of ids) testing.storeSession(id, emptySession(id));
+    testing.storeSession("again-0", emptySession("again-0"));
+    testing.storeSession("again-new", emptySession("again-new"));
+
+    assert.equal(testing.hasSession("again-0"), true, "re-storing moved it to the back");
+    assert.equal(testing.hasSession("again-1"), false);
+  });
+});

@@ -33,7 +33,6 @@ import { SessionManager } from "./session-manager.js";
 import { WorkflowDetector } from "./workflow-detector.js";
 import { lookupWorkflow } from "./workflow-lookup.js";
 import { LocatorGenerator } from "./locator-generator.js";
-import { BrowserAnalysisPipeline } from "./browser-pipeline.js";
 import { SemanticMatcher, LOCATOR_MODEL_ENV, locatorMinSimilarity as configuredMinSimilarity } from "./semantic-matcher.js";
 import { envSetting } from "./env.js";
 import { SeleniumBiDiExporter, EXPORT_LANGUAGES, ExportableTest, ExportLanguage } from "./selenium-bidi-exporter.js";
@@ -62,7 +61,6 @@ function normalizeUrl(url: string): string {
 const crawler = new SiteCrawler();
 
 /** Browser-based analysis pipeline for Phase 2 optimization */
-const browserPipeline = new BrowserAnalysisPipeline();
 
 /**
  * Embedding model for get_element_locator, loaded on first use. Null when
@@ -86,11 +84,21 @@ let lastAnalysis: AnalysisResult | null = null;
 const sessions = new Map<string, CrawlSession>();
 const sessionTimestamps = new Map<string, number>();
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
+/** Most sessions kept at once; the oldest goes first. A crawl can hold many MB. */
+const MAX_SESSIONS = 20;
 
 function storeSession(sessionId: string, session: CrawlSession): void {
   evictExpiredSessions();
+  // Re-inserting moves the session to the end, so Map order is oldest first.
+  sessions.delete(sessionId);
+  sessionTimestamps.delete(sessionId);
   sessions.set(sessionId, session);
   sessionTimestamps.set(sessionId, Date.now());
+  while (sessions.size > MAX_SESSIONS) {
+    const oldest = sessions.keys().next().value as string;
+    sessions.delete(oldest);
+    sessionTimestamps.delete(oldest);
+  }
 }
 
 function evictExpiredSessions(): void {
@@ -1169,6 +1177,8 @@ export const __testing = {
     lastAnalysis = analysis;
   },
   storeSession,
+  hasSession: (sessionId: string): boolean => sessions.has(sessionId),
+  MAX_SESSIONS,
   formatTestResultsMarkdown,
 };
 

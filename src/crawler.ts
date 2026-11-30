@@ -35,6 +35,26 @@ export function chromeSandboxDisabled(
 }
 
 /**
+ * The analyzer bundle, as the script that installs it in a page. Read from
+ * disk once per process: it is about 2 MB and every page needs it.
+ */
+let cachedBundleScript: string | null = null;
+function analyzerBundleScript(): string {
+  if (cachedBundleScript === null) {
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    // Next to this file when built; under `npm run dev` (tsx) this file is in
+    // src/, and the bundle is still in build/.
+    const builtBundle = path.resolve(__dirname, "analyzer.browser.js");
+    const bundlePath = fs.existsSync(builtBundle)
+      ? builtBundle
+      : path.resolve(__dirname, "..", "build", "analyzer.browser.js");
+    cachedBundleScript =
+      fs.readFileSync(bundlePath, "utf-8") + "\nwindow.DomAnalyzerBundle = DomAnalyzerBundle;";
+  }
+  return cachedBundleScript;
+}
+
+/**
  * SiteCrawler uses a headless Chrome instance managed by Selenium Manager
  * (no manual chromedriver downloads required) to capture page snapshots.
  *
@@ -105,7 +125,7 @@ export class SiteCrawler {
     // Verify the BiDi session was actually established by the browser.
     this.biDiEnabled = await this.verifyBiDiSession();
     if (this.biDiEnabled) {
-      console.log("[crawler] WebDriver BiDi session established.");
+      console.error("[crawler] WebDriver BiDi session established.");
     } else {
       console.warn(
         "[crawler] WebDriver BiDi session was not established. " +
@@ -184,17 +204,7 @@ export class SiteCrawler {
 
     await this.load(url);
 
-    // Read the pre-built browser bundle from disk and inject it into the page.
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = path.dirname(__filename);
-    // Next to this file when built; under `npm run dev` (tsx) this file is in
-    // src/, and the bundle is still in build/.
-    const builtBundle = path.resolve(__dirname, "analyzer.browser.js");
-    const bundlePath = fs.existsSync(builtBundle)
-      ? builtBundle
-      : path.resolve(__dirname, "..", "build", "analyzer.browser.js");
-    const bundleSource = fs.readFileSync(bundlePath, "utf-8");
-    await this.driver.executeScript(bundleSource + "\nwindow.DomAnalyzerBundle = DomAnalyzerBundle;");
+    await this.driver.executeScript(analyzerBundleScript());
 
     // Run the analysis asynchronously inside the page.
     // Selenium passes the done-callback as the last element of `arguments`.
@@ -274,7 +284,7 @@ export class SiteCrawler {
       const registeredTools = await this.driver.executeScript<string[]>(
         `return navigator.webmcp?.registeredTools || [];`
       );
-      console.log(`[crawler] Registered ${registeredTools.length} semantic tools:`, registeredTools);
+      console.error(`[crawler] Registered ${registeredTools.length} semantic tools:`, registeredTools);
     }
 
     // Collect browser console logs and attach them to the result.

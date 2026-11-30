@@ -12,7 +12,7 @@ import {
 export class SessionManager {
     private session: CrawlSession;
     private visitedUrls: Set<string>;
-    private navigationGraph: Map<string, string[]>;
+    private navigationGraph: Map<string, Set<string>>;
     private config: MultiPageCrawlConfig;
 
     constructor(startUrl: string, config: MultiPageCrawlConfig, sessionId?: string) {
@@ -65,8 +65,12 @@ export class SessionManager {
      * Record navigation links found on a page
      */
     recordNavigation(fromUrl: string, toUrls: string[]): void {
-        const existing = this.navigationGraph.get(fromUrl) || [];
-        this.navigationGraph.set(fromUrl, [...existing, ...toUrls]);
+        let links = this.navigationGraph.get(fromUrl);
+        if (!links) {
+            links = new Set();
+            this.navigationGraph.set(fromUrl, links);
+        }
+        for (const url of toUrls) links.add(url);
     }
 
     /**
@@ -87,19 +91,17 @@ export class SessionManager {
      * Get unvisited links for next crawl iteration (BFS)
      */
     getUnvisitedLinks(): string[] {
-        const unvisited: string[] = [];
+        // A Set keeps first-seen (BFS) order and makes the duplicate check O(1).
+        const unvisited = new Set<string>();
 
         // Iterate through pages in order (BFS)
         for (const page of this.session.pages) {
-            const linksFromPage = this.navigationGraph.get(page.url) || [];
-            for (const link of linksFromPage) {
-                if (!this.isVisited(link) && !unvisited.includes(link)) {
-                    unvisited.push(link);
-                }
+            for (const link of this.navigationGraph.get(page.url) ?? []) {
+                if (!this.isVisited(link)) unvisited.add(link);
             }
         }
 
-        return unvisited;
+        return [...unvisited];
     }
 
     /**
