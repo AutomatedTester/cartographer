@@ -88,9 +88,13 @@ export interface GeneratedTestCase {
 
 /** Performance metrics for DOM analysis */
 export interface AnalysisMetrics {
-    /** Device used for ML inference: webnn, webgpu, wasm, or none */
-    device: 'webnn' | 'webgpu' | 'wasm' | 'none';
-    /** Model load time in milliseconds */
+    /**
+     * Where the model ran: "cpu" in the MCP server, or "none" when the page
+     * was scored heuristically. webnn, webgpu and wasm are from older
+     * versions, which ran the model in the crawled page.
+     */
+    device: 'cpu' | 'webnn' | 'webgpu' | 'wasm' | 'none';
+    /** Time this page waited for the model to load, in milliseconds */
     modelLoadTime: number;
     /** DOM analysis time in milliseconds */
     analysisTime: number;
@@ -102,8 +106,8 @@ export interface AnalysisMetrics {
     elementsClustered: number;
     /**
      * Number of LLM/API tokens consumed during analysis.
-     * This is always 0 because all ML inference runs locally in the browser
-     * via WebNN, WebGPU, or WASM — no cloud API calls are made.
+     * This is always 0 because the model runs locally in the MCP server;
+     * no cloud API calls are made.
      */
     tokensUsed: number;
 }
@@ -373,7 +377,10 @@ export interface MultiPageCrawlConfig {
     scriptTimeoutMs?: number;
     /** Watchdog timeout around analyzer execution in-browser (default: 90000) */
     analysisTimeoutMs?: number;
-    /** Timeout per ML device backend before trying next, then heuristic fallback (default: 5000) */
+    /**
+     * Longest a page waits for the de-duplication model to load before it is
+     * scored heuristically (default: 5000). The load carries on for later pages.
+     */
     modelLoadTimeoutMs?: number;
     /** Intent score threshold for element selection (default: 25) */
     intentThreshold?: number;

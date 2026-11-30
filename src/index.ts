@@ -372,7 +372,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           modelLoadTimeoutMs: {
             type: "integer",
-            description: "ML model initialization timeout in milliseconds before heuristic fallback (1000-120000, default: 5000).",
+            description: "How long each page waits for the de-duplication model to load before it is scored heuristically, in milliseconds (1000-120000, default: 5000). The model loads once per server process.",
             default: 5000,
             minimum: 1000,
             maximum: 120000,

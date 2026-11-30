@@ -104,7 +104,7 @@
         </div>
         <div class="step">
           <h3>Analyse</h3>
-          <p>An analyser injected into each page reads the DOM and scores every interactive element by rule, using <code>all-MiniLM-L6-v2</code> to merge near-duplicates when it loads and a heuristic scorer when it can’t.</p>
+          <p>An analyser injected into each page reads the DOM and scores every interactive element by rule. The server then merges near-duplicates with <code>all-MiniLM-L6-v2</code>, loaded once, or uses a heuristic scorer while it isn’t ready.</p>
         </div>
         <div class="step">
           <h3>Connect</h3>
@@ -315,7 +315,7 @@ npm install</code></pre>
           <li>
             <strong>Ask for a map</strong>
             <p>“Crawl https://staging.example.com and tell me what I should test first.”</p>
-            <p>Your client starts the server. If you run <code>npm start</code> yourself, it waits silently for a client; that’s expected. The first crawls may score with heuristics while the in-page model downloads.</p>
+            <p>Your client starts the server. If you run <code>npm start</code> yourself, it waits silently for a client; that’s expected. The first crawl may score with heuristics while the scoring model downloads.</p>
           </li>
         </ol>
       </div>

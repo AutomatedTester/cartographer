@@ -100,11 +100,11 @@ The first crawl fetches a few things. After that, most of it is cached.
 |---|---|---|---|
 | chromedriver | Selenium Manager | First crawl | Yes, in `~/.cache/selenium` |
 | Locator model `TheAutomatedTester/locator-model` (fine-tuned `all-MiniLM-L6-v2`, quantised, about 23 MB) | Hugging Face | First `crawl_and_analyze` (it starts loading after the crawl) | Yes, in `node_modules/@huggingface/transformers/.cache` |
-| Scoring model, the same model at full precision (about 90 MB) | Hugging Face, plus the ONNX runtime from cdn.jsdelivr.net | Every crawl, inside the crawled page | No. Each crawl uses a fresh Chrome profile |
+| Scoring model `Xenova/all-MiniLM-L6-v2` (quantised, about 23 MB) | Hugging Face | First crawl (it starts loading as Chrome starts) | Yes, in `node_modules/@huggingface/transformers/.cache` |
 
 **If a download fails** (offline, a proxy, a firewall, or a site whose Content-Security-Policy blocks the request), Cartographer keeps working:
 
-- **Page scoring** falls back to rule-based heuristic scoring. The report shows `Analysis Device: none (heuristic scoring — ML unavailable)`. The test cases are still produced. The in-page model gets 5 seconds per backend to load before the fallback; on `crawl_multi_page` you can raise this with `modelLoadTimeoutMs`. Expect the fallback on most crawls unless the download is fast.
+- **Page scoring** falls back to rule-based heuristic scoring. The report shows `Analysis Device: none (heuristic scoring — ML unavailable)`. The test cases are still produced. Each page waits up to 5 seconds for the model; on `crawl_multi_page` you can raise this with `modelLoadTimeoutMs`. The model loads once per server process and stays loaded, so only the first pages of the first crawl usually fall back.
 - **`get_element_locator`** uses keyword matching only. Its output ends with `(keyword only)`.
 - **chromedriver** is the exception. Without it Chrome can't start. If Selenium Manager can't download it, put a chromedriver that matches your Chrome on your `PATH`.
 
@@ -154,7 +154,8 @@ Core modules that work together:
 | File | Responsibility |
 |---|---|
 | `src/crawler.ts` | `SiteCrawler` – headless Chrome via Selenium, injects the analyzer bundle and extracts DOM snapshots |
-| `src/analyzer.ts` | `DomAnalyzer` – runs in the page; rule-based intent scoring, with `Xenova/all-MiniLM-L6-v2` (`paraphrase-MiniLM-L3-v2` on low-resource devices) to merge near-duplicates, and a heuristic fallback |
+| `src/analyzer.ts` | `DomAnalyzer` – runs in the page; reads the DOM and gives each element a rule-based intent score. Loads no model |
+| `src/element-deduplicator.ts` | `ElementDeduplicator` – runs in the server; merges near-duplicate elements with `Xenova/all-MiniLM-L6-v2`, loaded once per process, or falls back to heuristic scoring |
 | `src/heuristic-scorer.ts` | Rule-based intent scoring used when the model is unavailable |
 | `src/locator-generator.ts` | Builds stable CSS/XPath locators for scored elements |
 | `src/semantic-matcher.ts` | `SemanticMatcher` – embedding similarity for `get_element_locator` |
@@ -214,6 +215,7 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 | `CARTOGRAPHER_HEADED=1` | Show the Chrome window instead of running headless |
 | `CARTOGRAPHER_NO_SANDBOX=1` | Start Chrome without its sandbox. Needed where the sandbox can't start, such as some containers and CI runners; it is turned off automatically when running as root |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only (`0` and `false` also work) |
+| `CARTOGRAPHER_DEDUP_MODEL=off` | Page scoring never loads the model and always uses heuristic scoring (`0` and `false` also work) |
 | `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator` instead of the default fine-tuned one: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it when you set `CARTOGRAPHER_LOCATOR_MODEL` |
 | `HF_TOKEN` | Hugging Face token, needed only for a private `CARTOGRAPHER_LOCATOR_MODEL` |
@@ -336,7 +338,7 @@ Only `startUrl` is required. `url` is accepted as another name for it.
 | `pageLoadTimeout` | 30000 | ms |
 | `scriptTimeoutMs` | 120000 | ms, Selenium async-script timeout |
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
-| `modelLoadTimeoutMs` | 5000 | ms per backend before falling back to heuristic scoring |
+| `modelLoadTimeoutMs` | 5000 | ms each page waits for the scoring model before using heuristic scoring |
 | `detectWorkflows` | `true` | |
 | `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both` |
 | `enableAutoLogin` | `true` | Only acts when `credentials` are given |

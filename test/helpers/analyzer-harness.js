@@ -1,11 +1,9 @@
 /**
  * Loads src/analyzer.ts into Node for behavioural testing.
  *
- * The analyzer is browser-only and imports @huggingface/transformers, so it
- * cannot simply be required. This bundles it with esbuild, aliasing the model
- * library to a stub, and installs the browser globals it touches. That turns
- * assertions like "picks fp16 on GPU" from a grep over source text into a check
- * on what the module actually asked the pipeline for.
+ * The analyzer is browser-only: it reads `document` and `window`. This
+ * bundles it with esbuild and installs the browser globals it touches, so its
+ * scoring can be checked against a stand-in page.
  */
 import * as esbuild from "esbuild";
 import path from "node:path";
@@ -29,9 +27,6 @@ function ensureBuilt() {
       target: "es2022",
       outfile,
       logLevel: "silent",
-      alias: {
-        "@huggingface/transformers": path.join(here, "transformers-stub.js"),
-      },
     });
   }
   return buildPromise;
@@ -40,8 +35,8 @@ function ensureBuilt() {
 /**
  * Import a fresh copy of the analyzer module.
  *
- * DomAnalyzer keeps a process-wide static model cache, so every test needs its
- * own module instance. The query string defeats the ESM module cache.
+ * Each test gets its own module instance, so no state leaks between them.
+ * The query string defeats the ESM module cache.
  */
 export async function loadAnalyzerModule() {
   await ensureBuilt();

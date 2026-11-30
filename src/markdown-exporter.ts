@@ -189,7 +189,9 @@ export class MarkdownExporter {
             ? "unknown"
             : device === "none"
                 ? "none (heuristic scoring — ML unavailable)"
-                : `${device.toUpperCase()} (browser-side ML — no cloud API calls)`;
+                : device === "cpu"
+                    ? "CPU (local model in the server — no cloud API calls)"
+                    : `${device.toUpperCase()} (browser-side ML — no cloud API calls)`;
         const tokensUsed = result.metrics?.tokensUsed ?? 0;
 
         return `## Executive Summary

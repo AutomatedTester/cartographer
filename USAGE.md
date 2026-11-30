@@ -64,6 +64,7 @@ All are optional. Set them in your client's `env` block, or on the command line 
 | `CARTOGRAPHER_HEADED` | unset | Set to `1` to show the Chrome window instead of running headless |
 | `CARTOGRAPHER_NO_SANDBOX` | unset | Set to `1` to start Chrome without its sandbox, where the sandbox can't start (some containers and CI runners). Turned off automatically when running as root |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only |
+| `CARTOGRAPHER_DEDUP_MODEL` | on | `off`, `0` or `false` makes page scoring skip the model and always use heuristic scoring |
 | `CARTOGRAPHER_LOCATOR_MODEL` | `TheAutomatedTester/locator-model` (pinned revision) | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | 0.44 for the default model, 0.2 for any other | Minimum similarity for a meaning-only locator match |
 | `HF_TOKEN` | unset | Hugging Face token for a private `CARTOGRAPHER_LOCATOR_MODEL` |
@@ -373,7 +374,7 @@ Crawls a site breadth-first from a start URL, staying on the same site. It analy
 | `pageLoadTimeout` | 30000 | ms |
 | `scriptTimeoutMs` | 120000 | ms, Selenium async-script timeout |
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
-| `modelLoadTimeoutMs` | 5000 | ms per backend before falling back to heuristic scoring |
+| `modelLoadTimeoutMs` | 5000 | ms each page waits for the scoring model before using heuristic scoring |
 | `detectWorkflows` | `true` | |
 | `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both` |
 | `enableAutoLogin` | `true` | Only acts when `credentials` are given |
@@ -501,13 +502,13 @@ Export runs no model and spends no tokens beyond the tool call. Use `outputPath`
 
 ## How scoring works
 
-Scoring happens inside the crawled page, in the bundle built by `npm run build:browser`.
+The rule-based score is worked out inside the crawled page, by the bundle built by `npm run build:browser`. The model step and the fallback run in the server, in [`src/element-deduplicator.ts`](src/element-deduplicator.ts), where the model is loaded once per process.
 
 1. **Rule-based intent score.** Every visible element gets points for what it is and how it is labelled. For example: a button or `role="button"` +30, a link with `href` +25 (and +30 more if it navigates away), a submit or button input +30, a text, search, email or password input +15, a label or text +15, an id +10, being inside a form +10. Disabled or hidden elements lose 50. Elements scoring 25 or more are kept. See `collectHighIntentElements` in [`src/analyzer.ts`](src/analyzer.ts).
-2. **Model step, when it loads.** The embedding model (`Xenova/all-MiniLM-L6-v2`, or `Xenova/paraphrase-MiniLM-L3-v2` on low-memory devices) merges near-duplicate elements whose descriptions are more than 0.92 similar. Inputs, buttons, links, textareas and selects are never merged.
+2. **Model step, when it is ready.** The embedding model (`Xenova/all-MiniLM-L6-v2`, quantised) merges near-duplicate elements whose descriptions are more than 0.92 similar. Inputs, buttons, links, textareas and selects are never merged.
 3. **Heuristic fallback, when it doesn't.** [`src/heuristic-scorer.ts`](src/heuristic-scorer.ts) re-scores each element from its tag and text patterns (for example sign in, checkout, delete), clamps the score to 0–100, and keeps those scoring 25 or more.
 
-The report's `Analysis Device` line tells you which path ran: `webnn`, `webgpu` or `wasm` for the model, `none` for the heuristic fallback.
+The report's `Analysis Device` line tells you which path ran: `cpu` for the model, `none` for the heuristic fallback.
 
 Priority comes from the score: **critical** 50 and above, **high** 40–49, **medium** 30–39, **low** below 30. Only critical test cases get a semantic tool, so only they can run in `run_critical_tests`.
 
@@ -515,22 +516,24 @@ Priority comes from the score: **critical** 50 and above, **high** 40–49, **me
 
 ## Models, downloads and offline use
 
-Two models from the same family are used, in two places:
+Two models from the same family are used, both in the server:
 
 | Used by | Runs in | Model | Download | Cached |
 |---|---|---|---|---|
 | `get_element_locator` | The server (Node) | `TheAutomatedTester/locator-model` (fine-tuned `all-MiniLM-L6-v2`, pinned revision), quantised, about 23 MB | From Hugging Face, the first time it is needed | `node_modules/@huggingface/transformers/.cache` |
-| Page scoring | The crawled page (Chrome) | `Xenova/all-MiniLM-L6-v2` at full precision on CPU (about 90 MB) | From Hugging Face, with the ONNX runtime from cdn.jsdelivr.net | No. Every crawl uses a fresh Chrome profile |
+| Page scoring | The server (Node) | `Xenova/all-MiniLM-L6-v2`, quantised, about 23 MB | From Hugging Face, the first time a crawl starts | `node_modules/@huggingface/transformers/.cache` |
 
-To fetch the locator model ahead of time, run this from the repository folder:
+To fetch both models ahead of time, run these from the repository folder:
 
 ```bash
 node -e "import('@huggingface/transformers').then(({ pipeline }) => pipeline('feature-extraction', 'TheAutomatedTester/locator-model', { dtype: 'q8', revision: '83a5b8af13b9e667511c8815b29ebdf294dc0467' }))"
 ```
 
-This only warms the locator model. The in-page scoring model can't be pre-fetched, because each crawl starts with an empty Chrome profile.
+```bash
+node -e "import('@huggingface/transformers').then(({ pipeline }) => pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { dtype: 'q8' }))"
+```
 
-The in-page model has 5 seconds per backend to load. `crawl_multi_page` lets you raise that with `modelLoadTimeoutMs`; `crawl_and_analyze` and `run_critical_tests` don't. In practice the download often takes longer, and the crawl uses heuristic scoring. That is normal, and the test cases are still produced.
+Each page waits up to 5 seconds for the scoring model. `crawl_multi_page` lets you raise that with `modelLoadTimeoutMs`; `crawl_and_analyze` and `run_critical_tests` don't. A page that doesn't wait long enough uses heuristic scoring, and the load carries on, so later pages use the model. Once loaded it stays loaded for the life of the server, so this normally affects only the first crawl after the server starts, or the first after the model is downloaded.
 
 **Offline, or behind a proxy that blocks these hosts:**
 
@@ -538,7 +541,7 @@ The in-page model has 5 seconds per backend to load. `crawl_multi_page` lets you
 - `get_element_locator` uses keyword matching (`keyword only`);
 - the first crawl still needs chromedriver. Selenium Manager downloads it once into `~/.cache/selenium`. If it can't, put a chromedriver that matches your Chrome version on your `PATH`.
 
-A site's Content-Security-Policy can also block the in-page model download, with the same fallback.
+The crawled site's Content-Security-Policy doesn't affect either model: both are downloaded by the server, not the page.
 
 ---
 
@@ -562,7 +565,9 @@ For an `http://` URL, the message adds a note about HTTPS-First. Chrome tries `h
 
 ### `Analysis Device: none (heuristic scoring — ML unavailable)`
 
-The in-page model didn't load in time, or couldn't be downloaded. The results come from the heuristic scorer. See [Models, downloads and offline use](#models-downloads-and-offline-use). For `crawl_multi_page`, try a larger `modelLoadTimeoutMs`.
+The scoring model wasn't ready in time, couldn't be downloaded, or is turned off with `CARTOGRAPHER_DEDUP_MODEL`. The results come from the heuristic scorer. See [Models, downloads and offline use](#models-downloads-and-offline-use). For `crawl_multi_page`, try a larger `modelLoadTimeoutMs`.
+
+If the server's log shows `[dedup] Model unavailable … Protobuf parsing failed`, the cached model file is incomplete, usually from a download that was cut off. Delete `node_modules/@huggingface/transformers/.cache/Xenova/all-MiniLM-L6-v2` and it will be downloaded again.
 
 ### `Analyzer execution timed out after …ms`
 
