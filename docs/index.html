@@ -85,6 +85,7 @@
         <li><strong>No rate limiting, and <code>robots.txt</code> is not read.</strong> Keep <code>maxPages</code> small on sites you don’t run.</li>
         <li><strong>It clicks things.</strong> Multi-page crawls click buttons, and <code>run_critical_tests</code> clicks, types and submits forms. Use a test or staging site.</li>
         <li><strong>Use a test account.</strong> Credentials are tool arguments, and they stay in your MCP client’s chat history.</li>
+        <li><strong>It stays on your site.</strong> Multi-page crawls only visit the start URL’s host and its subdomains, and only type credentials into forms there. If the site signs in on another host, name it in <code>allowedHosts</code>.</li>
         <li><strong>Fence off what must not be touched</strong> with <code>excludeUrlPatterns</code>. Log out, delete, unsubscribe and buy or pay links are skipped by default.</li>
       </ul>
     </div>
@@ -242,7 +243,7 @@
         <details class="tool">
           <summary><span class="n">05</span><span class="name">crawl_multi_page</span><span class="desc">Crawl a whole site and detect workflows across pages.</span><span class="chev">›</span></summary>
           <div class="body">
-            <p>Breadth-first and same-site. <code>maxPages</code> 2–50 (default 10), <code>maxDepth</code> 1–5 (default 3). With <code>credentials</code> for a test account it signs in before crawling protected pages; they are never echoed back. <code>excludeUrlPatterns</code> (regular expressions) keeps it away from URLs you name, and log out, delete, unsubscribe and buy or pay links are skipped by default. Returns Markdown (JSON is opt-in and very large) and a <code>sessionId</code> kept for one hour.</p>
+            <p>Breadth-first, staying on the start URL’s host and its subdomains; add other hosts, such as a separate sign-in host, with <code>allowedHosts</code>. <code>maxPages</code> 2–50 (default 10), <code>maxDepth</code> 1–5 (default 3). With <code>credentials</code> for a test account it signs in before crawling protected pages; they are never echoed back. <code>excludeUrlPatterns</code> (regular expressions) keeps it away from URLs you name, and log out, delete, unsubscribe and buy or pay links are skipped by default. Returns Markdown (JSON is opt-in and very large) and a <code>sessionId</code> kept for one hour.</p>
 <pre><code>{
   <span class="k">"startUrl"</span>: <span class="s">"https://staging.example.com"</span>,
   <span class="k">"maxPages"</span>: 10,
@@ -268,7 +269,7 @@
         <details class="tool">
           <summary><span class="n">08</span><span class="name">export_test_cases</span><span class="desc">Export test cases as Selenium BiDi tests in five languages.</span><span class="chev">›</span></summary>
           <div class="body">
-            <p>Java, Python, TypeScript, Ruby or C#. Each test acts on its element and fails if the page throws a JavaScript error, caught over BiDi. Pass <code>outputPath</code> to write a file and get back a one-line summary.</p>
+            <p>Java, Python, TypeScript, Ruby or C#. Each test acts on its element and fails if the page throws a JavaScript error, caught over BiDi. Pass <code>outputPath</code> to write a file and get back a one-line summary. The file must have the language’s extension, and an existing file is only replaced if Cartographer wrote it.</p>
 <pre><code>{ <span class="k">"language"</span>: <span class="s">"python"</span>, <span class="k">"outputPath"</span>: <span class="s">"tests/"</span> }</code></pre>
           </div>
         </details>
@@ -327,6 +328,7 @@ npm install</code></pre>
           <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
           <tbody>
             <tr><td><code>CARTOGRAPHER_HEADED=1</code></td><td>Show the Chrome window instead of running headless</td></tr>
+            <tr><td><code>CARTOGRAPHER_NO_SANDBOX=1</code></td><td>Start Chrome without its sandbox, where the sandbox can’t start (some containers and CI runners). Turned off automatically when running as root</td></tr>
             <tr><td><code>CARTOGRAPHER_SEMANTIC_LOCATOR=off</code></td><td><code>get_element_locator</code> uses keyword matching only</td></tr>
             <tr><td><code>CARTOGRAPHER_LOCATOR_MODEL</code></td><td>Embedding model for locators: a Hugging Face id or a local directory, such as a fine-tuned model</td></tr>
             <tr><td><code>CARTOGRAPHER_LOCATOR_MIN_SIMILARITY</code></td><td>Minimum similarity for a meaning-only locator match; set it for a fine-tuned model</td></tr>
