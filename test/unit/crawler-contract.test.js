@@ -14,6 +14,7 @@ import {
   SiteCrawler,
   READ_CHROME_ERROR_CODE,
   loadFailureMessage,
+  chromeSandboxDisabled,
 } from "../../build/crawler.js";
 
 const REQUIRED_METHODS = [
@@ -249,5 +250,23 @@ describe("SiteCrawler when Chrome shows its own error page", () => {
     const { crawler, calls } = crawlerOn("https://example.test/");
     await crawler.auditAria("https://example.test/");
     assert.ok(calls.scripts > 0, "the ARIA collector should have run");
+  });
+});
+
+// Crawled pages are untrusted; the sandbox keeps a browser exploit on one of
+// them from running as the user, so it is only turned off when it must be.
+describe("chromeSandboxDisabled", () => {
+  it("keeps the sandbox for an ordinary user", () => {
+    assert.equal(chromeSandboxDisabled({}, 501), false);
+    assert.equal(chromeSandboxDisabled({}, undefined), false);
+  });
+
+  it("turns it off when asked", () => {
+    assert.equal(chromeSandboxDisabled({ CARTOGRAPHER_NO_SANDBOX: "1" }, 501), true);
+    assert.equal(chromeSandboxDisabled({ CARTOGRAPHER_NO_SANDBOX: "0" }, 501), false);
+  });
+
+  it("turns it off as root, where Chrome will not start with it", () => {
+    assert.equal(chromeSandboxDisabled({}, 0), true);
   });
 });

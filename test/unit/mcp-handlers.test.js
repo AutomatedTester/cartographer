@@ -14,7 +14,7 @@
  * index.js inside the coverage floor, so the handler coverage below cannot
  * quietly regress.
  */
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 import { startInProcessServer, textOf } from "../helpers/mcp-harness.js";
@@ -523,6 +523,54 @@ describe("MCP handlers: export_test_cases", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // outputPath comes from an agent that has just read crawled pages, so a
+  // hostile page must not be able to aim it at a file that matters.
+  describe("outputPath safety", () => {
+    let fs, dir, join;
+    beforeEach(async () => {
+      fs = await import("node:fs");
+      ({ join } = await import("node:path"));
+      const { tmpdir } = await import("node:os");
+      dir = fs.mkdtempSync(join(tmpdir(), "cartographer-export-"));
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    it("refuses a file that is not of the language's type", async () => {
+      const target = join(dir, ".zshrc");
+      const result = await call("export_test_cases", { language: "python", outputPath: target });
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /must be a folder or a \.py file/);
+      assert.equal(fs.existsSync(target), false);
+    });
+
+    it("refuses to overwrite a file it did not write", async () => {
+      const target = join(dir, "conftest.py");
+      fs.writeFileSync(target, "# mine\n");
+      const result = await call("export_test_cases", { language: "python", outputPath: target });
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /Cartographer did not write it/);
+      assert.equal(fs.readFileSync(target, "utf8"), "# mine\n");
+    });
+
+    it("refuses to write through a symbolic link", async () => {
+      const real = join(dir, "real.txt");
+      fs.writeFileSync(real, "keep");
+      const link = join(dir, "suite.py");
+      fs.symlinkSync(real, link);
+      const result = await call("export_test_cases", { language: "python", outputPath: link });
+      assert.equal(result.isError, true);
+      assert.equal(fs.readFileSync(real, "utf8"), "keep");
+    });
+
+    it("overwrites a suite it wrote before", async () => {
+      const target = join(dir, "suite.py");
+      await call("export_test_cases", { language: "python", testIds: ["TC_CART_1"], outputPath: target });
+      const result = await call("export_test_cases", { language: "python", outputPath: target });
+      assert.notEqual(result.isError, true);
+      assert.match(fs.readFileSync(target, "utf8"), /test_tc_cart_2/);
+    });
   });
 
   it("says when a session has no test cases", async () => {

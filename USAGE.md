@@ -62,6 +62,7 @@ All are optional. Set them in your client's `env` block, or on the command line 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CARTOGRAPHER_HEADED` | unset | Set to `1` to show the Chrome window instead of running headless |
+| `CARTOGRAPHER_NO_SANDBOX` | unset | Set to `1` to start Chrome without its sandbox, where the sandbox can't start (some containers and CI runners). Turned off automatically when running as root |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only |
 | `CARTOGRAPHER_LOCATOR_MODEL` | `TheAutomatedTester/locator-model` (pinned revision) | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | 0.44 for the default model, 0.2 for any other | Minimum similarity for a meaning-only locator match |
@@ -368,6 +369,7 @@ Crawls a site breadth-first from a start URL, staying on the same site. It analy
 | `maxPages` | 10 | 2–50 |
 | `maxDepth` | 3 | 1–5 |
 | `excludeUrlPatterns` | none | Regular expressions. A URL matching any of them is never visited |
+| `allowedHosts` | none | Other hosts the crawl may visit and sign in on, such as `auth.example.com` (subdomains included) |
 | `pageLoadTimeout` | 30000 | ms |
 | `scriptTimeoutMs` | 120000 | ms, Selenium async-script timeout |
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
@@ -424,6 +426,8 @@ Output (abridged):
 
 Keep the `sessionId`: the next two tools need it.
 
+**Where it goes.** The crawl stays on the start URL's host and its subdomains (`www.` is ignored), and types credentials only into forms there. Links to other sites are skipped. If the site signs in on another host, add that host to `allowedHosts`.
+
 **What it won't touch.** Even without `excludeUrlPatterns`, the crawler never follows or clicks links and buttons that look like log out or sign out, delete or remove, unsubscribe, or place order, buy now or pay. Add your own patterns for anything else that must not be visited, such as admin areas.
 
 **Signing in.** Pass `credentials` for a test account. The crawler looks for a login form, fills it, submits it, and then crawls as that user. Credentials are never included in the output. They are still tool arguments, though, so they stay in your MCP client's chat history. Don't use a real person's password. Set `enableAutoLogin: false` to crawl without signing in even when credentials are present.
@@ -472,7 +476,7 @@ Exports generated test cases as a runnable Selenium WebDriver BiDi suite.
 | `language` | Yes | | `java` (JUnit 5), `python` (pytest), `typescript` (mocha), `ruby` (RSpec) or `csharp` (NUnit) |
 | `sessionId` | No | the last `crawl_and_analyze` | Export every page of a `crawl_multi_page` session, each test against its own page |
 | `testIds` | No | all | Test case IDs, as shown in the crawl report |
-| `outputPath` | No | | Write the suite to this file, or into this folder under a conventional name, and return a one-line summary instead of the code |
+| `outputPath` | No | | Write the suite to this file, or into this folder under a conventional name, and return a one-line summary instead of the code. The file must have the language's extension (`.py`, `.java` and so on); an existing file is only replaced if Cartographer wrote it, and never through a symbolic link |
 
 ```json
 { "language": "java", "testIds": ["TC_BENCHMARKSHOP_BUTTON_1"], "outputPath": "src/test/java/" }
