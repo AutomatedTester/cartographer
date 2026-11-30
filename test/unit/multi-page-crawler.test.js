@@ -22,6 +22,9 @@ import {
   MultiPageCrawler,
   CRAWL_DENY_LIST,
   deniedReason,
+  isOnSite,
+  cssString,
+  xpathString,
 } from "../../build/multi-page-crawler.js";
 
 // The crawler narrates every page, element and queue transition to stderr. At
@@ -281,8 +284,8 @@ describe("MultiPageCrawler: url resolution", () => {
 
   it("keeps an absolute url as-is", async () => {
     assert.equal(
-      await targetsFrom("https://other.test/page"),
-      "https://other.test/page"
+      await targetsFrom("https://shop.test/other/page"),
+      "https://shop.test/other/page"
     );
   });
 
@@ -314,6 +317,65 @@ describe("MultiPageCrawler: url resolution", () => {
 
   it("resolves a parent-relative url", async () => {
     assert.equal(await targetsFrom("../about"), "https://shop.test/about");
+  });
+});
+
+// A crawl that wanders off the site loads pages nobody authorised and, with
+// credentials, types them into other sites' login forms.
+describe("MultiPageCrawler: staying on the site", () => {
+  it("does not follow links to other sites", async () => {
+    const urls = await crawledUrls(
+      {},
+      {
+        pages: {
+          "https://shop.test/": pageWith([
+            "https://github.com/login",
+            "https://shop.test.evil.example/login",
+            "https://evilshop.test/",
+            "https://shop.test/a",
+          ]),
+        },
+      }
+    );
+    assert.deepEqual(urls, ["https://shop.test/", "https://shop.test/a"]);
+  });
+
+  it("follows links to www and to subdomains of the start host", async () => {
+    const urls = await crawledUrls(
+      {},
+      { pages: { "https://shop.test/": pageWith(["https://www.shop.test/a", "https://help.shop.test/b"]) } }
+    );
+    assert.deepEqual(urls, ["https://shop.test/", "https://www.shop.test/a", "https://help.shop.test/b"]);
+  });
+
+  it("follows links to allowedHosts", async () => {
+    const urls = await crawledUrls(
+      { allowedHosts: ["idp.test"] },
+      { pages: { "https://shop.test/": pageWith(["https://login.idp.test/x", "https://other.test/"]) } }
+    );
+    assert.deepEqual(urls, ["https://shop.test/", "https://login.idp.test/x"]);
+  });
+
+  it("isOnSite rejects non-http urls and look-alike hosts", () => {
+    assert.equal(isOnSite("javascript:alert(1)", "https://shop.test/"), false);
+    assert.equal(isOnSite("file:///etc/passwd", "https://shop.test/"), false);
+    assert.equal(isOnSite("https://shop.test.evil.example/", "https://shop.test/"), false);
+    assert.equal(isOnSite("http://SHOP.test/x", "https://shop.test/"), true);
+    assert.equal(isOnSite("https://a.idp.test/", "https://shop.test/", ["https://idp.test/"]), true);
+  });
+});
+
+describe("MultiPageCrawler: selector literals", () => {
+  it("cssString keeps quotes and backslashes inside the string", () => {
+    assert.equal(cssString('a"]b'), '"a\\"]b"');
+    assert.equal(cssString("a\\b"), '"a\\\\b"');
+    assert.equal(cssString("a\nb"), '"a\\a b"');
+  });
+
+  it("xpathString quotes any mix of quote characters", () => {
+    assert.equal(xpathString("plain"), "'plain'");
+    assert.equal(xpathString("it's"), `"it's"`);
+    assert.equal(xpathString(`it's "x"`), `concat('it', "'", 's "x"')`);
   });
 });
 
@@ -728,6 +790,27 @@ describe("MultiPageCrawler: credentials and login gating", () => {
     );
 
     await assert.doesNotReject(() => crawler.crawl());
+  });
+
+  it("never signs in on a page that is not on the start URL's site", async () => {
+    const driver = fakeDriver({ passwordInputs: 1, usernameInputs: 1 });
+    driver.getCurrentUrl = async () => "https://phish.example/login";
+    const typed = [];
+    driver.findElement = async () => ({ sendKeys: async (v) => typed.push(v), clear: async () => {} });
+    driver.executeScript = async () => null;
+    driver.manage = () => ({ setTimeouts: async () => {} });
+
+    const { crawler } = build(
+      { credentials: { username: "ada", password: "hunter2" } },
+      { driver }
+    );
+    const result = await crawler.crawl();
+    const state = result.session.sessionState;
+
+    assert.deepEqual(typed, [], "nothing may be typed off-site");
+    assert.equal(state.lastLoginFailure, undefined, "no login may even be attempted");
+    assert.equal(state.lastLoginError, undefined);
+    assert.equal(state.lastLoginSuccess, undefined);
   });
 
   it("records a login failure in session state rather than aborting", async () => {

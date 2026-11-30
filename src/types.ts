@@ -386,6 +386,11 @@ export interface MultiPageCrawlConfig {
         include?: string[]; // Regex patterns
         exclude?: string[]; // Regex patterns
     };
+    /**
+     * Hosts besides the start URL's that the crawl may visit and sign in on,
+     * such as a separate sign-in host. Each also admits its subdomains.
+     */
+    allowedHosts?: string[];
     /** CSS selectors to wait for before considering page loaded */
     waitForElements?: string[];
     /** Test data for form filling and simulation */

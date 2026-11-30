@@ -111,3 +111,6 @@ jobs:
       run: npm run test:integration
       env:
         REQUIRE_BROWSER: '1'
+        # Ubuntu 24.04 runners block the unprivileged user namespaces Chrome's
+        # sandbox needs, so Chrome would not start with it.
+        CARTOGRAPHER_NO_SANDBOX: '1'

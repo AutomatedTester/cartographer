@@ -20,6 +20,21 @@ export interface CrawlAnalyzeOptions {
 }
 
 /**
+ * Whether to start Chrome without its sandbox.
+ *
+ * The crawler loads pages nobody has vetted, and the sandbox is what keeps a
+ * browser exploit on one of them from running as the user. It stays on unless
+ * CARTOGRAPHER_NO_SANDBOX=1 asks otherwise, or the server runs as root, where
+ * Chrome refuses to start with the sandbox (as in many containers).
+ */
+export function chromeSandboxDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+  uid: number | undefined = process.getuid?.()
+): boolean {
+  return envSetting("CARTOGRAPHER_NO_SANDBOX", env) === "1" || uid === 0;
+}
+
+/**
  * SiteCrawler uses a headless Chrome instance managed by Selenium Manager
  * (no manual chromedriver downloads required) to capture page snapshots.
  *
@@ -48,7 +63,7 @@ export class SiteCrawler {
       // environment without a display (CI, containers, remote shells) failed
       // with "Chrome instance exited" at session creation.
       ...(envSetting("CARTOGRAPHER_HEADED") === "1" ? [] : ["--headless=new"]),
-      "--no-sandbox",
+      ...(chromeSandboxDisabled() ? ["--no-sandbox"] : []),
       "--disable-dev-shm-usage",
       "--disable-gpu",
       "--window-size=1280,900",

@@ -11,8 +11,8 @@
  *                         the page harder to use with assistive technology.
  */
 
-import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -36,7 +36,7 @@ import { LocatorGenerator } from "./locator-generator.js";
 import { BrowserAnalysisPipeline } from "./browser-pipeline.js";
 import { SemanticMatcher, LOCATOR_MODEL_ENV, locatorMinSimilarity as configuredMinSimilarity } from "./semantic-matcher.js";
 import { envSetting } from "./env.js";
-import { SeleniumBiDiExporter, EXPORT_LANGUAGES, ExportableTest } from "./selenium-bidi-exporter.js";
+import { SeleniumBiDiExporter, EXPORT_LANGUAGES, ExportableTest, ExportLanguage } from "./selenium-bidi-exporter.js";
 
 // ---------------------------------------------------------------------------
 // Helper Functions
@@ -180,6 +180,7 @@ const CrawlMultiPageInput = z.preprocess((args) => {
     password: z.string().min(1, { message: "Password is required." }),
   }).optional(),
   excludeUrlPatterns: z.array(RegexInput).optional(),
+  allowedHosts: z.array(z.string().min(1)).optional(),
   format: z.enum(["json", "markdown"]).optional().default("markdown"),
 }));
 
@@ -372,6 +373,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             type: "array",
             items: { type: "string" },
             description: "Regular expressions; matching URLs are never visited. Use to keep the crawl away from logout, delete or admin pages.",
+          },
+          allowedHosts: {
+            type: "array",
+            items: { type: "string" },
+            description: "Other hosts the crawl may visit and sign in on, such as the site's own sign-in host (e.g. 'auth.example.com'). The crawl otherwise stays on the start URL's host and its subdomains, and never types credentials anywhere else.",
           },
           detectWorkflows: {
             type: "boolean",
@@ -753,6 +759,7 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
       enableAutoLogin,
       credentials,
       excludeUrlPatterns,
+      allowedHosts,
       format,
     } = CrawlMultiPageInput.parse(args);
 
@@ -769,6 +776,7 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
         workflowStrategy,
         enableAutoLogin,
         credentials,
+        allowedHosts,
         ...(excludeUrlPatterns && excludeUrlPatterns.length > 0
           ? { urlPatterns: { exclude: excludeUrlPatterns } }
           : {}),
@@ -983,6 +991,8 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
     const isDirectory =
       outputPath.endsWith("/") || outputPath.endsWith(sep) || statSync(target, { throwIfNoEntry: false })?.isDirectory();
     if (isDirectory) target = join(target, SeleniumBiDiExporter.fileName(language));
+    const refusal = exportWriteRefusal(target, language);
+    if (refusal) return errorResult(refusal);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, code);
 
@@ -998,6 +1008,30 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
     content: [{ type: "text" as const, text: `Unknown tool: ${name}` }],
     isError: true,
   };
+}
+
+/**
+ * Why a suite must not be written to `target`, or null when it may be.
+ *
+ * outputPath is filled in by the calling agent, which has just read text from
+ * crawled pages. A hostile page could steer it at a shell profile, an SSH key
+ * file or a CI config, so export writes only a file of the suite's own type,
+ * never through a symbolic link, and never over a file it did not write.
+ */
+function exportWriteRefusal(target: string, language: ExportLanguage): string | null {
+  const extension = extname(SeleniumBiDiExporter.fileName(language));
+  if (extname(target) !== extension) {
+    return `outputPath must be a folder or a ${extension} file for ${language}; refusing to write ${target}.`;
+  }
+  const existing = lstatSync(target, { throwIfNoEntry: false });
+  if (!existing) return null;
+  if (existing.isSymbolicLink() || !existing.isFile()) {
+    return `Refusing to write ${target}: it is not a regular file.`;
+  }
+  if (!SeleniumBiDiExporter.isExport(readFileSync(target, "utf8"))) {
+    return `Refusing to overwrite ${target}: Cartographer did not write it. Choose a new file name or delete it first.`;
+  }
+  return null;
 }
 
 const RESULT_LABELS: Record<TestOutcome, string> = {

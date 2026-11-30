@@ -28,6 +28,7 @@ Cartographer drives a real browser against a real site. Read this first.
 - **There is no rate limiting, and `robots.txt` is not read.** A multi-page crawl loads pages as fast as Chrome can. Keep `maxPages` small on sites you don't run.
 - **Crawls click things.** `crawl_multi_page` clicks buttons to find where they lead. `run_critical_tests` clicks, types and submits forms on the live page. Point both at a test or staging site, not production.
 - **Use a test account.** Anything you pass as `credentials` is a tool argument, and tool arguments stay in your MCP client's chat history. Never use a real person's password.
+- **It stays on your site.** `crawl_multi_page` only visits the start URL's host and its subdomains, and only types credentials into forms there. If the site signs in on another host, name it in `allowedHosts`.
 - **Fence off what must not be touched.** Give `crawl_multi_page` an `excludeUrlPatterns` list to keep it out of admin pages and anything destructive. By default it already skips links and buttons that look like log out, delete or remove, unsubscribe, and place order, buy now or pay.
 
 ---
@@ -211,6 +212,7 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 | Variable | Effect |
 |---|---|
 | `CARTOGRAPHER_HEADED=1` | Show the Chrome window instead of running headless |
+| `CARTOGRAPHER_NO_SANDBOX=1` | Start Chrome without its sandbox. Needed where the sandbox can't start, such as some containers and CI runners; it is turned off automatically when running as root |
 | `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only (`0` and `false` also work) |
 | `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator` instead of the default fine-tuned one: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it when you set `CARTOGRAPHER_LOCATOR_MODEL` |
@@ -330,6 +332,7 @@ Only `startUrl` is required. `url` is accepted as another name for it.
 | `maxPages` | 10 | 2–50 |
 | `maxDepth` | 3 | 1–5 |
 | `excludeUrlPatterns` | none | Regular expressions. A URL that matches any of them is never visited |
+| `allowedHosts` | none | Other hosts the crawl may visit and sign in on, such as `auth.example.com`. Otherwise it stays on the start URL's host and its subdomains |
 | `pageLoadTimeout` | 30000 | ms |
 | `scriptTimeoutMs` | 120000 | ms, Selenium async-script timeout |
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
@@ -387,6 +390,6 @@ Each suite starts Chrome with BiDi on and listens for uncaught JavaScript errors
 - `language` is required.
 - `sessionId` exports every page of a `crawl_multi_page` session. Without it, the tool exports the last `crawl_and_analyze` result.
 - `testIds` picks specific test cases (default: all).
-- `outputPath` writes the suite to a file (an existing folder gets a conventional file name). The tool then returns a one-line summary instead of the code, which keeps the code out of the agent's context.
+- `outputPath` writes the suite to a file (an existing folder gets a conventional file name). The tool then returns a one-line summary instead of the code, which keeps the code out of the agent's context. The file must have the language's extension, and an existing file is only replaced if Cartographer wrote it.
 
 Export is plain templating over the crawl's results. No model runs, and no tokens are spent writing the code.

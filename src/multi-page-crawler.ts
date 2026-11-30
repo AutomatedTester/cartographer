@@ -83,6 +83,55 @@ function pathAndQuery(url: string): string {
 }
 
 /**
+ * A CSS string literal for `value`. Button identifiers come from the page, so
+ * a quote or backslash in one must not end the string and change the selector.
+ */
+export function cssString(value: string): string {
+    return `"${value.replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}"`;
+}
+
+/**
+ * An XPath 1.0 string literal for `value`. XPath has no escapes, so a value
+ * holding both quote kinds is built with concat().
+ */
+export function xpathString(value: string): string {
+    if (!value.includes("'")) return `'${value}'`;
+    if (!value.includes('"')) return `"${value}"`;
+    return `concat(${value.split("'").map((part) => `'${part}'`).join(`, "'", `)})`;
+}
+
+/** A URL's host, lower-cased and without a leading "www.", or null if it is not http(s). */
+function siteHost(url: string): string | null {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        return parsed.hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Whether `url` is on the site a crawl started from: the start URL's host or
+ * one of its subdomains, or one of `allowedHosts` or their subdomains. "www."
+ * is ignored, so example.com and www.example.com are the same site.
+ *
+ * A crawl must stay on the site it was pointed at. Following links off it
+ * would load sites nobody authorised, and with credentials it would type them
+ * into whatever login form those sites show, such as a "Sign in with ..."
+ * page or a look-alike planted by a hostile link.
+ */
+export function isOnSite(url: string, startUrl: string, allowedHosts: readonly string[] = []): boolean {
+    const host = siteHost(url);
+    if (!host) return false;
+    // An allowed host may be given bare ("auth.example.com") or as a URL.
+    const sites = [startUrl, ...allowedHosts.map((h) => (h.includes('://') ? h : `https://${h.trim()}`))]
+        .map(siteHost)
+        .filter((s): s is string => !!s);
+    return sites.some((site) => host === site || host.endsWith(`.${site}`));
+}
+
+/**
  * MultiPageCrawler extends SiteCrawler to handle multi-page crawling,
  * state management, and workflow detection.
  */
@@ -259,9 +308,14 @@ export class MultiPageCrawler {
             return null;
         }
 
-        // Deny-list: never load a URL that acts (log out, delete, buy). The
-        // start URL is exempt: the caller asked for it by name.
+        // Deny-list: never load a URL that acts (log out, delete, buy), and
+        // never leave the site. The start URL is exempt: the caller asked for
+        // it by name.
         if (depth > 0) {
+            if (!this.onSite(url)) {
+                console.error(`[multi-page-crawler] Skipping ${url} (not on the start URL's site)`);
+                return null;
+            }
             const reason = deniedReason([pathAndQuery(url)], 'follow');
             if (reason) {
                 console.error(`[multi-page-crawler] Skipping ${url} (deny-list: "${reason}")`);
@@ -421,6 +475,12 @@ export class MultiPageCrawler {
             return;
         }
 
+        // Only ever type the credentials into a form on the crawled site. The
+        // page may have redirected elsewhere, so ask where the browser is.
+        if (!driver || !(await this.browserIsOnSite(driver, page.url))) {
+            return;
+        }
+
         try {
             // Get WebDriver instance from crawler
             const driver = this.baseCrawler.getDriver();
@@ -468,6 +528,10 @@ export class MultiPageCrawler {
             console.error(`[multi-page-crawler]   - ${el.tag} "${el.text}" navigates=${el.navigates} target=${el.navigationTarget}`);
             if (el.navigates && el.navigationTarget) {
                 const target = this.resolveUrl(el.navigationTarget, pageUrl);
+                if (!this.onSite(target)) {
+                    console.error(`[multi-page-crawler]     Skipping link to ${target} (not on the start URL's site)`);
+                    continue;
+                }
                 const reason = deniedReason([pathAndQuery(target), el.text, el.ariaLabel, el.id], 'follow');
                 if (reason) {
                     console.error(`[multi-page-crawler]     Skipping link to ${target} (deny-list: "${reason}")`);
@@ -500,6 +564,7 @@ export class MultiPageCrawler {
                         if (link.startsWith('__button__:')) {
                             buttonUrls.push(link);
                         } else if (!link.startsWith('#')) {
+                            if (!this.onSite(link)) continue;
                             const reason = deniedReason([pathAndQuery(link)], 'follow');
                             if (reason) {
                                 console.error(`[multi-page-crawler]     Skipping link to ${link} (deny-list: "${reason}")`);
@@ -573,7 +638,7 @@ export class MultiPageCrawler {
                 if (!clicked) {
                     try {
                         // Strategy 2: By aria-label
-                        const element = await driver.findElement(By.css(`[aria-label="${buttonId}"]`)).catch(() => null) as any;
+                        const element = await driver.findElement(By.css(`[aria-label=${cssString(buttonId)}]`)).catch(() => null) as any;
                         if (element && !(await this.isDeniedElement(element))) {
                             console.error(`[multi-page-crawler]   Found button by aria-label`);
                             await driver.actions({ async: true }).move({ origin: element }).perform();
@@ -589,7 +654,7 @@ export class MultiPageCrawler {
                     try {
                         // Strategy 3: Find by text content using XPath
                         const element = await driver.findElement(
-                            By.xpath(`//button[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '${buttonId.toLowerCase()}')] | //*[@role="button"][contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '${buttonId.toLowerCase()}')]`)
+                            By.xpath(`//button[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), ${xpathString(buttonId.toLowerCase())})] | //*[@role="button"][contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), ${xpathString(buttonId.toLowerCase())})]`)
                         ).catch(() => null) as any;
                         if (element && !(await this.isDeniedElement(element))) {
                             console.error(`[multi-page-crawler]   Found button by text`);
@@ -671,7 +736,7 @@ export class MultiPageCrawler {
                                     const username = sessionState.username;
                                     const password = sessionState.password;
 
-                                    if (username && password) {
+                                    if (username && password && (await this.browserIsOnSite(driver, newUrl))) {
                                         const result = await loginHandler.performLogin(username, password, newUrl);
                                         console.error(`[multi-page-crawler]   🔐 Login result: success=${result.success}, reason=${result.reason}`);
 
@@ -740,6 +805,30 @@ export class MultiPageCrawler {
             console.error(`[multi-page-crawler]   Not clicking located element (deny-list: "${reason}")`);
             return true;
         }
+        return false;
+    }
+
+    /** Whether a URL is on the site this crawl started from (see {@link isOnSite}). */
+    private onSite(url: string): boolean {
+        return isOnSite(url, this.config.startUrl!, this.config.allowedHosts);
+    }
+
+    /**
+     * Whether the browser is on the crawled site right now, before credentials
+     * are typed. A URL that cannot be read counts as off the site.
+     */
+    private async browserIsOnSite(driver: WebDriver, fallbackUrl: string): Promise<boolean> {
+        let current: string;
+        try {
+            current = (await driver.getCurrentUrl()) || fallbackUrl;
+        } catch {
+            current = '';
+        }
+        if (this.onSite(current)) return true;
+        console.error(
+            `[multi-page-crawler] Not signing in at ${current || 'an unknown URL'}: it is not on the start URL's site. ` +
+            `Add its host to allowedHosts if it is the site's own sign-in page.`
+        );
         return false;
     }
 
