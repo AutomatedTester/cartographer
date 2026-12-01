@@ -4,6 +4,7 @@ import {
     DetectedWorkflow,
     MultiPageCrawlConfig,
 } from './types.js';
+import type { TextEmbedder } from './page-role-classifier.js';
 
 /**
  * SessionManager maintains state across multiple pages during a crawl,
@@ -105,18 +106,20 @@ export class SessionManager {
     }
 
     /**
-     * Finalize session and detect workflows
+     * Finalize session and detect workflows. `embed` powers ML-based
+     * detection; without it only the heuristic detectors find workflows.
      */
-    async finalize(): Promise<CrawlSession> {
+    async finalize(options: { embed?: TextEmbedder } = {}): Promise<CrawlSession> {
         this.session.metadata.endTime = Date.now();
 
         if (this.config.detectWorkflows !== false) {
             // Import here to avoid circular dependencies
             const { WorkflowDetector } = await import('./workflow-detector.js');
-            this.session.workflows = WorkflowDetector.detect(
+            this.session.workflows = await WorkflowDetector.detect(
                 this.session,
                 this.config.workflowStrategy || 'both',
-                this.config.enableWorkflowCaching ?? true
+                this.config.enableWorkflowCaching ?? true,
+                { embed: options.embed }
             );
         }
 

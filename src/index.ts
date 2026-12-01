@@ -395,7 +395,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           workflowStrategy: {
             type: "string",
             enum: ["heuristic", "ml-based", "both"],
-            description: "Workflow detection strategy: 'heuristic' (pattern-based), 'ml-based' (semantic), or 'both' (default: both).",
+            description: "Workflow detection strategy: 'heuristic' (URL and element patterns), 'ml-based' (a local embedding model classifies each page's role, then role sequences are matched; finds nothing if the model is off or unavailable), or 'both' (default: both).",
             default: "both",
           },
           enableAutoLogin: {
@@ -788,7 +788,15 @@ async function handleToolCall(name: string, args: unknown): Promise<ToolResult> 
         ...(excludeUrlPatterns && excludeUrlPatterns.length > 0
           ? { urlPatterns: { exclude: excludeUrlPatterns } }
           : {}),
+      }, {
+        // ML-based workflow detection reuses the locator's embedding model.
+        embed: semanticMatcher ? (texts) => semanticMatcher.embed(texts) : undefined,
       });
+
+      if (detectWorkflows !== false && workflowStrategy !== "heuristic") {
+        // Load the model while the crawl runs, so detection need not wait for it.
+        semanticMatcher?.warmUp();
+      }
 
       const result = await crawler.crawl();
 

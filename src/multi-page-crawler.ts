@@ -3,6 +3,7 @@ import { SessionManager } from './session-manager.js';
 import { LoginHandler } from './login-handler.js';
 import { WorkflowDetector } from './workflow-detector.js';
 import { JourneyInferenceEngine } from './journey-inference-engine.js';
+import type { TextEmbedder } from './page-role-classifier.js';
 import {
     MultiPageCrawlConfig,
     MultiPageCrawlResult,
@@ -168,7 +169,11 @@ export class MultiPageCrawler {
     /** Pending button-click targets keyed by page URL, kept off the CrawledPage data type. */
     private pendingButtonClicks = new Map<string, string[]>();
 
-    constructor(config: MultiPageCrawlConfig) {
+    /** Embeds page text for ML-based workflow detection, if a model is available. */
+    private readonly embed?: TextEmbedder;
+
+    constructor(config: MultiPageCrawlConfig, options: { embed?: TextEmbedder } = {}) {
+        this.embed = options.embed;
         // Normalize URL by adding https:// if no protocol provided
         const normalizedStartUrl = this.normalizeUrl(config.startUrl);
 
@@ -263,7 +268,7 @@ export class MultiPageCrawler {
                 }
             }
 
-            const session = await this.sessionManager.finalize();
+            const session = await this.sessionManager.finalize({ embed: this.embed });
             session.metadata.failedPages = this.crawlErrors.length;
 
             // The credentials were only needed to sign in during the crawl. The

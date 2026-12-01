@@ -151,6 +151,54 @@ describe("SemanticMatcher.similarities", () => {
   });
 });
 
+describe("SemanticMatcher.embed", () => {
+  it("returns one vector per text, in order", async () => {
+    const { embed } = recordingEmbedder();
+    const matcher = new SemanticMatcher({ loadEmbedder: async () => embed });
+
+    const vectors = await matcher.embed(["pay", "home", "pay"]);
+
+    assert.deepEqual(vectors, [
+      [1, 0, 0, 0],
+      [0, 0, 1, 0],
+      [1, 0, 0, 0],
+    ]);
+  });
+
+  it("embeds each distinct text once across calls", async () => {
+    const { embed, batches } = recordingEmbedder();
+    const matcher = new SemanticMatcher({ loadEmbedder: async () => embed });
+
+    await matcher.embed(["pay", "home", "pay"]);
+    await matcher.embed(["home", "search"]);
+    await matcher.embed(["pay"]);
+
+    assert.deepEqual(batches, [["pay", "home"], ["search"]]);
+  });
+
+  it("returns null when the model is unavailable", async () => {
+    await quiet(async () => {
+      const matcher = new SemanticMatcher({
+        loadEmbedder: async () => {
+          throw new Error("offline");
+        },
+      });
+      assert.equal(await matcher.embed(["pay"]), null);
+    });
+  });
+
+  it("returns null when embedding throws", async () => {
+    await quiet(async () => {
+      const matcher = new SemanticMatcher({
+        loadEmbedder: async () => async () => {
+          throw new Error("bad input");
+        },
+      });
+      assert.equal(await matcher.embed(["pay"]), null);
+    });
+  });
+});
+
 describe("SemanticMatcher.disabledByEnv", () => {
   for (const value of ["off", "0", "false", " OFF "]) {
     it(`treats ${JSON.stringify(value)} as off`, () => {

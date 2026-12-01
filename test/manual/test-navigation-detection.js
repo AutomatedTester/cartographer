@@ -221,7 +221,7 @@ try {
 
     // Attempt workflow detection
     try {
-        const workflows = WorkflowDetector.detect(testSession, 'heuristic', false);
+        const workflows = await WorkflowDetector.detect(testSession, 'heuristic', false);
         console.log(`  ✓ Workflow detection completed: ${workflows.length} workflows found`);
 
         // Check for navigation journeys
