@@ -8,10 +8,45 @@ import {
     WorkflowDetectionCache,
     HighIntentElement,
 } from './types.js';
+import { classifyPages, PageRole, TextEmbedder } from './page-role-classifier.js';
+
+export interface WorkflowDetectOptions {
+    /**
+     * Embeds texts for ML-based detection, returning null when no model is
+     * available. Without it, 'ml-based' finds nothing.
+     */
+    embed?: TextEmbedder;
+    /** Least role probability a page needs to join a journey (default 0.4). */
+    minRoleProbability?: number;
+    /** Softmax temperature for page role probabilities. */
+    temperature?: number;
+}
+
+/**
+ * Journeys the ML detector looks for: consecutive pages whose roles match,
+ * in order. Each step lists the roles it accepts. Names match the heuristic
+ * detectors' so both strategies report the same journey the same way.
+ */
+const ML_JOURNEY_TEMPLATES: Array<{
+    name: string;
+    roles: PageRole[][];
+    tags: string[];
+    maxConfidence: number;
+}> = [
+    { name: 'checkout_flow', roles: [['cart'], ['checkout'], ['success']], tags: ['checkout', 'conversion'], maxConfidence: 92 },
+    { name: 'checkout_flow', roles: [['product_detail'], ['cart'], ['checkout']], tags: ['checkout', 'shopping'], maxConfidence: 85 },
+    { name: 'checkout_flow', roles: [['checkout'], ['success']], tags: ['checkout', 'conversion'], maxConfidence: 85 },
+    { name: 'login_flow', roles: [['login'], ['account']], tags: ['authentication', 'login'], maxConfidence: 88 },
+    { name: 'signup_flow', roles: [['signup'], ['account', 'success']], tags: ['authentication', 'signup'], maxConfidence: 88 },
+    { name: 'form_submission_flow', roles: [['form'], ['success']], tags: ['form', 'submission', 'conversion'], maxConfidence: 85 },
+    { name: 'product_browsing_flow', roles: [['product_list'], ['product_detail']], tags: ['navigation', 'browsing'], maxConfidence: 75 },
+    { name: 'search_browsing_flow', roles: [['search_results'], ['product_detail']], tags: ['navigation', 'browsing', 'search'], maxConfidence: 75 },
+];
 
 /**
  * WorkflowDetector analyzes crawled pages to identify user workflows.
- * Uses heuristics and ML to detect common patterns like signup, checkout, etc.
+ * Uses heuristics and a local embedding model to detect common patterns like
+ * signup, checkout, etc.
  */
 export class WorkflowDetector {
     /** Cache for workflow detection results */
@@ -21,16 +56,23 @@ export class WorkflowDetector {
     private static readonly DEFAULT_CACHE_TTL = 60 * 60 * 1000;
 
     /**
-     * Detect workflows from a crawl session
+     * Detect workflows from a crawl session.
+     *
+     * 'heuristic' matches URL, title and element patterns. 'ml-based'
+     * classifies each page's role with a local sentence-embedding model
+     * (options.embed) and matches role sequences; it finds nothing when no
+     * embedder is given or the model is unavailable. 'both' runs the two and
+     * merges their results.
      */
-    static detect(
+    static async detect(
         session: CrawlSession,
         strategy: 'heuristic' | 'ml-based' | 'both' = 'both',
-        enableCache = true
-    ): DetectedWorkflow[] {
+        enableCache = true,
+        options: WorkflowDetectOptions = {}
+    ): Promise<DetectedWorkflow[]> {
         try {
-            // Generate cache key from session pages
-            const cacheKey = this.generateCacheKey(session);
+            // The strategy changes the result, so it is part of the key.
+            const cacheKey = `${this.generateCacheKey(session)}_${strategy}`;
 
             // Check cache if enabled
             if (enableCache) {
@@ -44,21 +86,27 @@ export class WorkflowDetector {
 
             // Perform detection
             const workflows: DetectedWorkflow[] = [];
+            let mlUnavailable = false;
 
             if (strategy === 'heuristic' || strategy === 'both') {
                 workflows.push(...this.detectHeuristicWorkflows(session));
             }
 
             if (strategy === 'ml-based' || strategy === 'both') {
-                // TODO: Implement ML-based detection in Phase 4
-                // workflows.push(...this.detectMLBasedWorkflows(session));
+                const mlWorkflows = await this.detectMLBasedWorkflows(session, options);
+                if (mlWorkflows === null) {
+                    mlUnavailable = true;
+                } else {
+                    workflows.push(...mlWorkflows);
+                }
             }
 
             // Deduplicate and rank by confidence
             const deduped = this.deduplicateWorkflows(workflows);
 
-            // Store in cache if enabled
-            if (enableCache) {
+            // Store in cache if enabled. A result missing its ML half because
+            // the model was not ready is not cached, so a later call can add it.
+            if (enableCache && !mlUnavailable) {
                 const cacheEntry: WorkflowDetectionCache = {
                     sequenceHash: cacheKey,
                     workflows: deduped,
@@ -74,6 +122,70 @@ export class WorkflowDetector {
             return [];
         }
     }
+
+    /**
+     * ML-based detection: classify every page's role with the embedding
+     * model, then report each run of consecutive pages whose roles follow a
+     * known journey (cart → checkout → confirmation, login → account, ...).
+     *
+     * Returns [] when no embedder was given (nothing to try) or nothing
+     * matched, and null when the embedder could not produce embeddings this
+     * time (the model is still loading or failed), so the caller knows a
+     * retry might find more.
+     */
+    private static async detectMLBasedWorkflows(
+        session: CrawlSession,
+        options: WorkflowDetectOptions
+    ): Promise<DetectedWorkflow[] | null> {
+        const pages = session?.pages;
+        if (!Array.isArray(pages) || pages.length < 2) return [];
+        if (!options.embed) return [];
+
+        const valid = pages.filter((p): p is CrawledPage => !!p && typeof p.url === 'string');
+        if (valid.length < 2) return [];
+
+        const scores = await classifyPages(valid, options.embed, { temperature: options.temperature });
+        if (!scores) return null;
+
+        const minProbability = options.minRoleProbability ?? this.ML_MIN_ROLE_PROBABILITY;
+        const workflows: DetectedWorkflow[] = [];
+
+        for (const template of ML_JOURNEY_TEMPLATES) {
+            const n = template.roles.length;
+            for (let i = 0; i + n <= valid.length; i++) {
+                let logSum = 0;
+                let matched = true;
+                for (let k = 0; k < n; k++) {
+                    const allowed = template.roles[k];
+                    const p = Math.max(...allowed.map((role) => scores[i + k].probabilities[role]));
+                    if (p < minProbability) {
+                        matched = false;
+                        break;
+                    }
+                    logSum += Math.log(p);
+                }
+                if (!matched) continue;
+
+                const windowPages = valid.slice(i, i + n);
+                // Geometric mean: one doubtful page pulls the whole journey down.
+                const meanProbability = Math.exp(logSum / n);
+                workflows.push({
+                    id: `wf_ml_${randomUUID()}`,
+                    name: template.name,
+                    pageSequence: windowPages.map((p) => p.url),
+                    actionSequence: this.buildActionSequence(windowPages),
+                    stateTransitions: this.buildStateTransitions(windowPages),
+                    confidence: Math.round(template.maxConfidence * meanProbability),
+                    tags: [...template.tags, 'ml-based'],
+                });
+            }
+        }
+
+        return workflows;
+    }
+
+    /** Least probability a page needs for a role to count it in a journey. */
+    private static readonly ML_MIN_ROLE_PROBABILITY = 0.4;
 
     /**
      * Generate a hash key from the session page sequence

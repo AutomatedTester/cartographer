@@ -174,7 +174,7 @@ for (const page of simulatedSession.pages) {
 console.log('\n\nTest 3: Run WorkflowDetector on simulated session\n');
 
 try {
-    const workflows = WorkflowDetector.detect(simulatedSession, 'heuristic', false);
+    const workflows = await WorkflowDetector.detect(simulatedSession, 'heuristic', false);
 
     console.log(`Workflows Detected: ${workflows.length}\n`);
 

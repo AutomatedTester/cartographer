@@ -63,7 +63,7 @@ All are optional. Set them in your client's `env` block, or on the command line 
 |----------|---------|---------|
 | `CARTOGRAPHER_HEADED` | unset | Set to `1` to show the Chrome window instead of running headless |
 | `CARTOGRAPHER_NO_SANDBOX` | unset | Set to `1` to start Chrome without its sandbox, where the sandbox can't start (some containers and CI runners). Turned off automatically when running as root |
-| `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only |
+| `CARTOGRAPHER_SEMANTIC_LOCATOR` | on | `off`, `0` or `false` makes `get_element_locator` use keyword matching only and turns off `ml-based` workflow detection |
 | `CARTOGRAPHER_LOCATOR_MODEL` | `TheAutomatedTester/locator-model` (pinned revision) | Embedding model for `get_element_locator`: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | 0.44 for the default model, 0.2 for any other | Minimum similarity for a meaning-only locator match |
 | `HF_TOKEN` | unset | Hugging Face token for a private `CARTOGRAPHER_LOCATOR_MODEL` |
@@ -375,7 +375,7 @@ Crawls a site breadth-first from a start URL, staying on the same site. It analy
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
 | `modelLoadTimeoutMs` | 5000 | ms per backend before falling back to heuristic scoring |
 | `detectWorkflows` | `true` | |
-| `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both` |
+| `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both`. `ml-based` labels each page (login, cart, checkout, confirmation…) with the local locator model and matches the order they come in. It finds nothing when `CARTOGRAPHER_SEMANTIC_LOCATOR=off` or the model can't load |
 | `enableAutoLogin` | `true` | Only acts when `credentials` are given |
 | `credentials` | none | `{ "username": "…", "password": "…" }` |
 | `format` | `markdown` | or `json`. JSON includes every page's elements and test cases, so it is very large |

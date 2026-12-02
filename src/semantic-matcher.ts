@@ -183,6 +183,27 @@ export class SemanticMatcher {
     }
   }
 
+  /**
+   * One embedding per text, in the order given, or null if the model is
+   * unavailable, not ready in time, or fails. Results are cached by text.
+   */
+  async embed(texts: string[]): Promise<number[][] | null> {
+    const embed = await this.waitForEmbedder();
+    if (!embed) return null;
+
+    try {
+      const missing = [...new Set(texts.filter((t) => !this.cache.has(t)))];
+      if (missing.length > 0) {
+        const computed = await embed(missing);
+        missing.forEach((text, i) => this.cache.set(text, computed[i]));
+      }
+      return texts.map((text) => this.cache.get(text)!);
+    } catch (err) {
+      console.error(`[semantic-matcher] Embedding failed: ${errorMessage(err)}`);
+      return null;
+    }
+  }
+
   private async waitForEmbedder(): Promise<Embedder | null> {
     if (this.embedder) return this.embedder;
 

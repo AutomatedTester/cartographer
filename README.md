@@ -213,7 +213,7 @@ All are optional. Settings written for the old WebMCP-Selenium name (`WEBMCP_*`)
 |---|---|
 | `CARTOGRAPHER_HEADED=1` | Show the Chrome window instead of running headless |
 | `CARTOGRAPHER_NO_SANDBOX=1` | Start Chrome without its sandbox. Needed where the sandbox can't start, such as some containers and CI runners; it is turned off automatically when running as root |
-| `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only (`0` and `false` also work) |
+| `CARTOGRAPHER_SEMANTIC_LOCATOR=off` | `get_element_locator` uses keyword matching only, and `ml-based` workflow detection finds nothing (`0` and `false` also work) |
 | `CARTOGRAPHER_LOCATOR_MODEL` | Embedding model for `get_element_locator` instead of the default fine-tuned one: a Hugging Face id or a local directory |
 | `CARTOGRAPHER_LOCATOR_MIN_SIMILARITY` | Minimum similarity for a meaning-only locator match; set it when you set `CARTOGRAPHER_LOCATOR_MODEL` |
 | `HF_TOKEN` | Hugging Face token, needed only for a private `CARTOGRAPHER_LOCATOR_MODEL` |
@@ -338,7 +338,7 @@ Only `startUrl` is required. `url` is accepted as another name for it.
 | `analysisTimeoutMs` | 90000 | ms, in-page analyzer watchdog |
 | `modelLoadTimeoutMs` | 5000 | ms per backend before falling back to heuristic scoring |
 | `detectWorkflows` | `true` | |
-| `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both` |
+| `workflowStrategy` | `both` | `heuristic`, `ml-based` or `both`. `ml-based` labels each page (login, cart, checkout, confirmation…) with the local locator model and matches the order they come in. It finds nothing when `CARTOGRAPHER_SEMANTIC_LOCATOR=off` or the model can't load |
 | `enableAutoLogin` | `true` | Only acts when `credentials` are given |
 | `credentials` | none | `{ "username", "password" }`. Use a test account. They are never included in the output |
 | `format` | `markdown` | or `json` (very large) |

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { SessionManager } from "../../build/session-manager.js";
+import { conceptEmbedder } from "./helpers/concept-embedder.js";
 
 const config = { startUrl: "https://shop.test/", maxPages: 10, maxDepth: 3 };
 
@@ -182,6 +183,20 @@ describe("SessionManager finalize", () => {
 
     assert.ok(session.metadata.endTime >= session.metadata.startTime);
     assert.equal(session.metadata.totalPages, 1);
+  });
+
+  it("passes the embedder on so ML-based detection can run", async () => {
+    const mlConfig = { ...config, workflowStrategy: "ml-based", enableWorkflowCaching: false };
+    const mgr = new SessionManager(mlConfig.startUrl, mlConfig);
+    mgr.addPage({ ...page("https://shop.test/bag"), title: "Your bag" });
+    mgr.addPage({ ...page("https://shop.test/step-2"), title: "Shipping and payment" });
+    mgr.addPage({ ...page("https://shop.test/order/9"), title: "Thank you" });
+
+    const { embed, batches } = conceptEmbedder();
+    const session = await mgr.finalize({ embed });
+
+    assert.equal(batches.length, 1);
+    assert.ok(session.workflows.some((w) => w.name === "checkout_flow" && w.tags.includes("ml-based")));
   });
 });
 

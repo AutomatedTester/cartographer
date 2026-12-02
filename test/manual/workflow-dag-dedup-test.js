@@ -39,7 +39,7 @@ function createSession(pages) {
   };
 }
 
-function runDagDedupTest() {
+async function runDagDedupTest() {
   const now = Date.now();
 
   // This session can trigger both auth and form-style detections on the same path.
@@ -63,7 +63,7 @@ function runDagDedupTest() {
   );
 
   const session = createSession([loginPage, dashboardPage]);
-  const workflows = WorkflowDetector.detect(session, 'heuristic', false);
+  const workflows = await WorkflowDetector.detect(session, 'heuristic', false);
 
   const pathKeyCount = new Map();
   for (const workflow of workflows) {
@@ -87,4 +87,4 @@ function runDagDedupTest() {
   console.log('✓ workflow-dag-dedup-test passed');
 }
 
-runDagDedupTest();
+await runDagDedupTest();
