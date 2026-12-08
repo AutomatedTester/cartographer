@@ -282,3 +282,98 @@ function collapse(value) {
 function normalise(text) {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
 }
+
+// ---------------------------------------------------------------------------
+// Page-role evaluation set (data/page-roles.jsonl)
+//
+// One crawled page per line, labelled with the role a tester would give it:
+//
+//   {
+//     "site": "demowebshop.tricentis.com",
+//     "url": "https://demowebshop.tricentis.com/login",
+//     "title": "Demo Web Shop. Login",
+//     "role": "login",
+//     "also": ["signup"],                 // optional: other fair answers
+//     "elements": [{ "tag": "input", "attributes": { "type": "password" }, "intentScore": 60 }, …]
+//   }
+//
+// Elements keep only what describePage reads, with the crawl's intent score
+// (describePage leads with the highest-scoring ones).
+// ---------------------------------------------------------------------------
+
+/** Elements kept per page: more than describePage uses, so its cap can be tuned. */
+export const ROLE_PAGE_ELEMENTS = 20;
+
+/**
+ * Draft role-labelled pages from crawler output, with `role` left null for a
+ * person to fill in. Repeats of one URL and pages with no title or elements
+ * are dropped.
+ *
+ * @param {object[]} crawled crawled pages (a crawl's session.pages)
+ * @param {object} [options]
+ * @param {string} [options.site] site name; defaults to each page's host
+ */
+export function crawlToRolePages(crawled, { site } = {}) {
+  const rows = [];
+  const urls = new Set();
+  for (const result of crawled) {
+    if (!result?.url || urls.has(result.url)) continue;
+    const elements = [...(result.highIntentElements ?? [])]
+      .sort((a, b) => (b.intentScore ?? 0) - (a.intentScore ?? 0))
+      .slice(0, ROLE_PAGE_ELEMENTS)
+      .map((raw) => {
+        const el = trimElement(raw);
+        delete el.id;
+        el.intentScore = raw.intentScore ?? 0;
+        return el;
+      });
+    const title = collapse(result.title) ?? "";
+    if (!title && !elements.length) continue;
+    urls.add(result.url);
+    rows.push({ site: site ?? new URL(result.url).host, url: result.url, title, role: null, elements });
+  }
+  return rows;
+}
+
+/**
+ * Problems that would make the page-role set measure the wrong thing.
+ *
+ * @param {object[]} rows
+ * @param {string[]} roles the roles the classifier knows
+ * @returns {string[]} one message per problem; empty when the data is usable
+ */
+export function validateRolePages(rows, roles) {
+  const problems = [];
+  const known = new Set(roles);
+  const urls = new Set();
+  rows.forEach((row, i) => {
+    const where = `line ${i + 1} (${row.url ?? "no url"})`;
+    if (typeof row.url !== "string" || !row.url) problems.push(`${where}: no url`);
+    else if (urls.has(row.url)) problems.push(`${where}: url appears twice`);
+    else urls.add(row.url);
+    if (typeof row.site !== "string" || !row.site) problems.push(`${where}: no site`);
+    if (!known.has(row.role)) problems.push(`${where}: role ${JSON.stringify(row.role)} is not one of ${roles.join(", ")}`);
+    for (const role of row.also ?? []) {
+      if (!known.has(role)) problems.push(`${where}: also-role ${JSON.stringify(role)} is unknown`);
+      if (role === row.role) problems.push(`${where}: also repeats the role`);
+    }
+    if (!Array.isArray(row.elements)) problems.push(`${where}: elements must be a list`);
+    for (const key of Object.keys(row)) {
+      if (!["site", "url", "title", "role", "also", "elements", "note"].includes(key)) {
+        problems.push(`${where}: unknown key "${key}"`);
+      }
+    }
+  });
+  return problems;
+}
+
+/** A dataset row in the shape classifyPages expects. */
+export function toCrawledPage(row) {
+  return {
+    url: row.url,
+    title: row.title,
+    timestamp: 0,
+    consoleLogs: [],
+    highIntentElements: row.elements.map((el) => ({ locator: "", intentReasons: [], ...el })),
+  };
+}
