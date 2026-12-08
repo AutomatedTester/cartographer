@@ -73,6 +73,12 @@ describe("describePage", () => {
     assert.equal(text.split(", ").length, 12);
   });
 
+  it("keeps only the first few words of a long element text", () => {
+    const blurb = "Shop our full range of winter jackets, waterproof boots and thermal accessories";
+    const text = describePage(page("https://shop.test/", "T", [el("a", blurb)]));
+    assert.equal(text, "T. Shop our full range of winter jackets, waterproof");
+  });
+
   it("drops numeric path segments and copes with a bad URL", () => {
     assert.equal(describePage(page("https://shop.test/order/12345", "")), "page: order");
     assert.equal(describePage(page("not a url", "Title")), "Title");

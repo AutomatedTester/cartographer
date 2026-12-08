@@ -123,6 +123,14 @@ const ROLES = Object.keys(ROLE_PROTOTYPES) as PageRole[];
 /** Most element texts used to describe one page. */
 const MAX_ELEMENT_TEXTS = 12;
 
+/**
+ * Most words kept from one element's text. Product tiles and cards can carry
+ * a sentence each; uncapped, twelve of them overrun the model's 256-token
+ * input and blur the description across many topics. A short label is enough
+ * to say what a control is for.
+ */
+const MAX_LABEL_WORDS = 8;
+
 export const DEFAULT_TEMPERATURE = 0.05;
 
 /**
@@ -184,7 +192,11 @@ export function describePage(page: CrawledPage): string {
         .slice(0, MAX_ELEMENT_TEXTS);
     const elementTexts = elements
         .map((el) => {
-            const label = (el.text || el.ariaLabel || el.attributes?.placeholder || el.attributes?.name || '').trim();
+            const label = (el.text || el.ariaLabel || el.attributes?.placeholder || el.attributes?.name || '')
+                .trim()
+                .split(/\s+/)
+                .slice(0, MAX_LABEL_WORDS)
+                .join(' ');
             const type = el.tag === 'input' && el.attributes?.type ? `${el.attributes.type} field` : '';
             return [type, label].filter(Boolean).join(' ');
         })
