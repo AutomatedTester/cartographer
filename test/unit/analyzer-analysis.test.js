@@ -267,3 +267,37 @@ describe("analyzeCurrentPage semantic deduplication", () => {
     assert.equal(result.highIntentElements.length, 2);
   });
 });
+
+describe("elementDescription", () => {
+  const base = { path: "body > div", locator: "div", intentReasons: ["submit button in form"], intentScore: 60 };
+  const tailwind = [
+    "inline-flex", "items-center", "justify-center", "rounded-md", "bg-indigo-600",
+    "px-3.5", "py-2.5", "text-sm", "font-semibold", "text-white", "shadow-sm",
+  ];
+
+  it("leads with the kind of element and its words, leaving out styling and scoring notes", async () => {
+    const { elementDescription } = await loadAnalyzerModule();
+    const text = elementDescription({
+      ...base,
+      tag: "div",
+      role: "button",
+      id: "checkoutSubmit",
+      classes: tailwind,
+      ariaLabel: "Proceed to checkout",
+      text: "Checkout",
+    });
+    assert.equal(text, "button, text: Checkout, label: Proceed to checkout, id: checkout submit");
+  });
+
+  it("names where the element goes, so lookalike links to different places stay apart", async () => {
+    const { elementDescription } = await loadAnalyzerModule();
+    const text = elementDescription({ ...base, tag: "div", text: "View", navigationTarget: "/products/42" });
+    assert.equal(text, "div, text: View, goes to: /products/42");
+  });
+
+  it("falls back to a few class names only when the element has no words", async () => {
+    const { elementDescription } = await loadAnalyzerModule();
+    const text = elementDescription({ ...base, tag: "span", classes: ["icon-cart", "badge", "pill", "big", "extra"] });
+    assert.equal(text, "span, class: icon cart badge pill big");
+  });
+});

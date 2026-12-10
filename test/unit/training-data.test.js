@@ -10,9 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ROLE_PROTOTYPES } from "../../build/page-role-classifier.js";
 import {
   crawlScope,
   crawlToPages,
+  crawlToRolePages,
+  ROLE_PAGE_ELEMENTS,
+  toCrawledPage,
+  validateRolePages,
   loadPages,
   pageElements,
   queryTexts,
@@ -261,5 +266,67 @@ describe("crawlScope", () => {
     const root = new RegExp(crawlScope("shop.test"));
     assert.ok(root.test("https://shop.test/cart"));
     assert.ok(!root.test("https://shop.test.evil.example/"));
+  });
+});
+
+describe("page-role evaluation set", () => {
+  const roles = Object.keys(ROLE_PROTOTYPES);
+  const row = (overrides = {}) => ({
+    site: "shop.test",
+    url: "https://shop.test/login",
+    title: "Sign in",
+    role: "login",
+    elements: [{ tag: "input", attributes: { type: "password" }, intentScore: 60 }],
+    ...overrides,
+  });
+
+  it("accepts a labelled page", () => {
+    assert.deepEqual(validateRolePages([row(), row({ url: "https://shop.test/cart", role: "cart", also: ["checkout"] })], roles), []);
+  });
+
+  it("rejects unknown roles, repeated urls, unknown keys and drafts left unlabelled", () => {
+    const problems = validateRolePages(
+      [row(), row(), row({ url: "https://shop.test/a", role: null }), row({ url: "https://shop.test/b", also: ["login", "nope"] }), row({ url: "https://shop.test/c", queries: [] })],
+      roles
+    );
+    assert.equal(problems.length, 5);
+    assert.match(problems.join("\n"), /appears twice/);
+    assert.match(problems.join("\n"), /role null/);
+    assert.match(problems.join("\n"), /also repeats/);
+    assert.match(problems.join("\n"), /also-role "nope"/);
+    assert.match(problems.join("\n"), /unknown key "queries"/);
+  });
+
+  it("drafts pages from a crawl: highest intent first, trimmed, one per url", () => {
+    const elements = Array.from({ length: ROLE_PAGE_ELEMENTS + 5 }, (_, i) => ({
+      tag: "a",
+      text: `link ${i}`,
+      id: `l${i}`,
+      classes: ["x"],
+      intentScore: i,
+      locator: "#x",
+    }));
+    const page = { url: "https://shop.test/", title: " Home  page ", highIntentElements: elements };
+    const rows = crawlToRolePages([page, page, { url: "https://shop.test/empty", title: "", highIntentElements: [] }]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].role, null);
+    assert.equal(rows[0].title, "Home page");
+    assert.equal(rows[0].site, "shop.test");
+    assert.equal(rows[0].elements.length, ROLE_PAGE_ELEMENTS);
+    assert.deepEqual(rows[0].elements[0], { tag: "a", text: `link ${ROLE_PAGE_ELEMENTS + 4}`, intentScore: ROLE_PAGE_ELEMENTS + 4 });
+  });
+
+  it("turns a row back into a crawled page", () => {
+    const page = toCrawledPage(row());
+    assert.equal(page.url, "https://shop.test/login");
+    assert.equal(page.highIntentElements[0].intentScore, 60);
+  });
+
+  it("keeps the bundled set valid", () => {
+    const rows = loadPages(path.join(dataDir, "page-roles.jsonl"));
+    assert.deepEqual(validateRolePages(rows, roles), []);
+    assert.ok(rows.length >= 40, `only ${rows.length} pages`);
+    const covered = new Set(rows.map((r) => r.role));
+    assert.deepEqual(roles.filter((r) => !covered.has(r)), []);
   });
 });

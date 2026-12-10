@@ -742,14 +742,53 @@ function buildLocator(el: DomElement, path?: string): string {
   return path || el.tag;
 }
 
-function elementDescription(el: HighIntentElement): string {
-  const parts: string[] = [el.tag];
-  if (el.id) parts.push(`id="${el.id}"`);
-  if (el.classes?.length) parts.push(`class="${el.classes.join(" ")}"`);
-  if (el.ariaLabel) parts.push(`aria-label="${el.ariaLabel}"`);
-  if (el.text) parts.push(`text="${el.text}"`);
-  if (el.intentReasons?.length) parts.push(el.intentReasons.join("; "));
-  return parts.join(" ");
+/** Most class names used to describe an element that has no words of its own. */
+const MAX_CLASS_NAMES = 4;
+
+/**
+ * A short phrase for the embedding model to compare: what kind of control the
+ * element is, then the words a person would see, then where it goes. This
+ * mirrors describeElement in semantic-matcher.ts, which this browser bundle
+ * cannot import.
+ *
+ * Class names are left out unless the element has no words at all: utility
+ * CSS (Tailwind and the like) can run to a hundred tokens, and the model
+ * averages over every token, so styling would drown out the element's text
+ * and make any two similarly styled elements look like duplicates.
+ */
+export function elementDescription(el: HighIntentElement): string {
+  const attrs = el.attributes ?? {};
+  const kind = el.role || (el.tag === "input" && attrs.type ? `${attrs.type} input` : el.tag);
+  const parts: string[] = [kind];
+
+  const add = (label: string, value: string | undefined) => {
+    const text = value?.trim();
+    if (text) parts.push(`${label}: ${text}`);
+  };
+
+  add("text", el.text);
+  add("label", el.ariaLabel);
+  add("placeholder", attrs.placeholder);
+  add("title", attrs.title);
+  add("alt", attrs.alt);
+  add("name", identifierWords(attrs.name));
+  add("id", identifierWords(el.id));
+  add("goes to", el.navigationTarget);
+  if (parts.length === 1 && el.classes?.length) {
+    add("class", identifierWords(el.classes.slice(0, MAX_CLASS_NAMES).join(" ")));
+  }
+
+  return parts.join(", ");
+}
+
+/** "checkout-btn" / "firstName" → "checkout btn" / "first name". */
+function identifierWords(value: string | undefined): string | undefined {
+  if (!value) return value;
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[-_.:]+/g, " ")
+    .trim()
+    .toLowerCase();
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {

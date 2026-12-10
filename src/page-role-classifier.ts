@@ -12,7 +12,7 @@
  * decide which model to use and tests can pass a fake.
  */
 
-import type { CrawledPage } from './types.js';
+import type { CrawledPage, HighIntentElement } from './types.js';
 import { cosineSimilarity } from './semantic-matcher.js';
 
 /**
@@ -123,6 +123,24 @@ const ROLES = Object.keys(ROLE_PROTOTYPES) as PageRole[];
 /** Most element texts used to describe one page. */
 const MAX_ELEMENT_TEXTS = 12;
 
+/**
+ * Most words kept from one element's text. Product tiles and cards can carry
+ * a sentence each; uncapped, twelve of them overrun the model's 256-token
+ * input and blur the description across many topics. A short label is enough
+ * to say what a control is for.
+ */
+const MAX_LABEL_WORDS = 8;
+
+/**
+ * An element whose label appears on at least this share of a site's crawled
+ * pages is the site's own furniture (header search, "Sign in", newsletter
+ * box), not what the page is for, and is left out of its description.
+ */
+export const SHARED_ELEMENT_SHARE = 0.5;
+
+/** Fewest pages from one site before its shared elements can be told apart. */
+const MIN_PAGES_FOR_SHARED = 3;
+
 export const DEFAULT_TEMPERATURE = 0.05;
 
 /**
@@ -138,7 +156,8 @@ export async function classifyPages(
 
     const temperature = options.temperature ?? DEFAULT_TEMPERATURE;
     const prototypes = ROLES.flatMap((role) => ROLE_PROTOTYPES[role].map((text) => ({ role, text })));
-    const pageTexts = pages.map(describePage);
+    const furniture = siteFurniture(pages);
+    const pageTexts = pages.map((page) => describePage(page, furniture.get(siteOf(page.url))));
 
     let vectors: number[][] | null;
     try {
@@ -170,28 +189,99 @@ export async function classifyPages(
 /**
  * A short description of a page for the model: its title, the words in its
  * URL path, and the text of its highest-intent elements (with input types,
- * so a password field is visible even without a label).
+ * so a password field is visible even without a label). What `furniture`
+ * names as the site's own (its name in every title, its header and footer
+ * links) is skipped, as are repeats of a label already used.
  */
-export function describePage(page: CrawledPage): string {
+export function describePage(page: CrawledPage, furniture: SiteFurniture = NO_FURNITURE): string {
     const parts: string[] = [];
-    if (page.title?.trim()) parts.push(page.title.trim());
+    const title = titleParts(page.title)
+        .filter((part) => !furniture.titleParts.has(part.toLowerCase()))
+        .join(' - ');
+    if (title) parts.push(title);
 
     const pathWords = urlPathWords(page.url);
     if (pathWords) parts.push(`page: ${pathWords}`);
 
-    const elements = [...(page.highIntentElements ?? [])]
-        .sort((a, b) => (b.intentScore ?? 0) - (a.intentScore ?? 0))
-        .slice(0, MAX_ELEMENT_TEXTS);
-    const elementTexts = elements
-        .map((el) => {
-            const label = (el.text || el.ariaLabel || el.attributes?.placeholder || el.attributes?.name || '').trim();
-            const type = el.tag === 'input' && el.attributes?.type ? `${el.attributes.type} field` : '';
-            return [type, label].filter(Boolean).join(' ');
-        })
-        .filter(Boolean);
+    const elementTexts = [
+        ...new Set(
+            [...(page.highIntentElements ?? [])]
+                .sort((a, b) => (b.intentScore ?? 0) - (a.intentScore ?? 0))
+                .map(elementLabel)
+                .filter((text) => text && !furniture.elementLabels.has(text))
+        ),
+    ].slice(0, MAX_ELEMENT_TEXTS);
     if (elementTexts.length > 0) parts.push(elementTexts.join(', '));
 
     return parts.join('. ');
+}
+
+/** What a site repeats on most of its pages, so it says nothing about any one. */
+export interface SiteFurniture {
+    /** Lower-cased pieces of the page title, split at separators like " | ". */
+    titleParts: ReadonlySet<string>;
+    /** Element labels, as describePage writes them. */
+    elementLabels: ReadonlySet<string>;
+}
+
+const NO_FURNITURE: SiteFurniture = { titleParts: new Set(), elementLabels: new Set() };
+
+/**
+ * For each site (host) with enough pages, the title pieces and element labels
+ * found on at least SHARED_ELEMENT_SHARE of its pages.
+ */
+export function siteFurniture(pages: CrawledPage[]): Map<string, SiteFurniture> {
+    const bySite = new Map<string, CrawledPage[]>();
+    for (const page of pages) {
+        const site = siteOf(page.url);
+        bySite.set(site, [...(bySite.get(site) ?? []), page]);
+    }
+
+    const furniture = new Map<string, SiteFurniture>();
+    for (const [site, sitePages] of bySite) {
+        if (sitePages.length < MIN_PAGES_FOR_SHARED) continue;
+        const min = sitePages.length * SHARED_ELEMENT_SHARE;
+        furniture.set(site, {
+            titleParts: common(sitePages.map((p) => titleParts(p.title).map((t) => t.toLowerCase())), min),
+            elementLabels: common(sitePages.map((p) => (p.highIntentElements ?? []).map(elementLabel)), min),
+        });
+    }
+    return furniture;
+}
+
+/** Values found in at least `min` of the lists. */
+function common(lists: string[][], min: number): Set<string> {
+    const counts = new Map<string, number>();
+    for (const list of lists) {
+        for (const value of new Set(list)) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    return new Set([...counts].filter(([, n]) => n >= min).map(([value]) => value));
+}
+
+/** "Login | Demo Web Shop" → ["Login", "Demo Web Shop"]. */
+function titleParts(title: string | undefined): string[] {
+    return (title ?? '')
+        .split(/\s+[|\-–—:·]\s+|\.\s+/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+}
+
+function elementLabel(el: HighIntentElement): string {
+    const label = (el.text || el.ariaLabel || el.attributes?.placeholder || el.attributes?.name || '')
+        .trim()
+        .split(/\s+/)
+        .slice(0, MAX_LABEL_WORDS)
+        .join(' ');
+    const type = el.tag === 'input' && el.attributes?.type ? `${el.attributes.type} field` : '';
+    return [type, label].filter(Boolean).join(' ');
+}
+
+function siteOf(url: string): string {
+    try {
+        return new URL(url).host;
+    } catch {
+        return '';
+    }
 }
 
 function urlPathWords(url: string): string {

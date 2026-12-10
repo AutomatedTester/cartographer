@@ -219,6 +219,66 @@ Crawl sites built for test practice, or your own, rather than production
 sites you don't run. The harvester never fills in login forms; it records
 only what a logged-out visitor sees.
 
+## Page-role accuracy
+
+Workflow detection uses the same model to say what each crawled page is for
+(`src/page-role-classifier.ts`: login, signup, cart, checkout, …).
+`data/page-roles.jsonl` is a labelled set for measuring that: 75 crawled pages
+from 8 sites, each with the role a tester would give it and, where a page
+fairly plays two parts, the others in `also` (a home page that lists
+products is `content`, also `product_list`).
+
+```bash
+npm run train:evaluate-roles                     # stock model and the pinned default
+npm run train:evaluate-roles -- --model training/out/locator-model --temperature 0.05
+```
+
+It reports top-1 accuracy, lenient accuracy (counting `also`), how often the
+right role reaches the 0.4 probability workflow detection needs, how often a
+wrong role does, recall per role, and every miss.
+
+Where the pages come from:
+
+| Site | Pages | How |
+|---|---|---|
+| BenchmarkShop (`benchmark/app`) | 21 | Crawled, plus pages only reachable mid-flow (register steps, order and contact confirmations, the dashboard) captured by walking those flows with the seeded `demo` account. URLs are rewritten to `benchmark-shop.test`. |
+| automationexercise.com, demowebshop.tricentis.com, parabank.parasoft.com, the-internet.herokuapp.com, quotes.toscrape.com, books.toscrape.com, practicesoftwaretesting.com | 54 | `harvest.mjs --save-raw`, then `crawlToRolePages` (in `lib.mjs`) on the saved crawl, with near-identical pages (the fifth brand or category page) left out. |
+
+Elements are stored as the crawler scored them, top 20 by intent score, so
+`describePage` sees what it would at run time and its cap can be changed and
+re-measured. Roles are uneven: `content` 24, `product_list` 13, `login` 8,
+`form` 7, `signup` 6, `product_detail` 6, `success` 3, `cart` 3,
+`search_results` 2, `checkout` 2, `account` 1. The rare roles need more pages
+before their recall means much.
+
+### Results so far
+
+Top-1, out of 75 (in brackets: the right role reaching 0.4 probability):
+
+| `describePage` | Stock model | Locator model |
+|---|---|---|
+| Before capping labels at 8 words | 32 (26) | 29 (26) |
+| Labels capped at 8 words | 34 (25) | 32 (23) |
+| Title and URL only, no elements | 40 (37) | 39 (36) |
+| Site furniture left out (current) | 38 (34) | 44 (38) |
+
+The highest-intent elements on most pages were the site's own header (a
+search box, "Signup / Login", newsletter sign-up), the same on every page, so
+each site's pages got pulled towards one role: every BenchmarkShop page read
+as `search_results`, every automationexercise.com page as `signup`. Titles did
+the same with the site's name. `siteFurniture` now finds the title pieces and
+element labels that appear on at least half of a site's crawled pages
+(`SHARED_ELEMENT_SHARE`, for sites with three or more pages) and
+`describePage` leaves them out, along with repeats of a label already used.
+
+Cut-offs of 0.25 and 0.34 scored within a few pages of 0.5 either way, which
+is noise at this size, so the plain majority rule stays. What still goes
+wrong: `content` pages (9/24), which the prototypes describe too narrowly,
+and product listings read as product detail and the reverse.
+
+As with the locator set, treat it as a smoke test: one person labelled it, and
+a few sites contribute most pages.
+
 ## Scope
 
 This retrains the server-side model used by `get_element_locator`. The

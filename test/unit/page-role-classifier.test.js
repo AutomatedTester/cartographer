@@ -9,6 +9,7 @@ import {
   classifyPages,
   describePage,
   ROLE_PROTOTYPES,
+  siteFurniture,
 } from "../../build/page-role-classifier.js";
 import { conceptEmbedder } from "./helpers/concept-embedder.js";
 
@@ -71,6 +72,28 @@ describe("describePage", () => {
     assert.match(text, /^T\. b19, b18/);
     assert.doesNotMatch(text, /\bb0\b/);
     assert.equal(text.split(", ").length, 12);
+  });
+
+  it("keeps only the first few words of a long element text", () => {
+    const blurb = "Shop our full range of winter jackets, waterproof boots and thermal accessories";
+    const text = describePage(page("https://shop.test/", "T", [el("a", blurb)]));
+    assert.equal(text, "T. Shop our full range of winter jackets, waterproof");
+  });
+
+  it("uses each label once, so a grid of identical buttons doesn't fill the description", () => {
+    const elements = [el("button", "Add to cart"), el("button", "Add to cart"), el("a", "Next")];
+    assert.equal(describePage(page("https://shop.test/", "T", elements)), "T. Add to cart, Next");
+  });
+
+  it("leaves out the site's furniture and lets the page's own elements fill the space", () => {
+    const furniture = { titleParts: new Set(["demo shop"]), elementLabels: new Set(["Search", "Sign in"]) };
+    const elements = [
+      el("a", "Search", { intentScore: 90 }),
+      el("a", "Sign in", { intentScore: 90 }),
+      el("button", "Place order", { intentScore: 50 }),
+    ];
+    const text = describePage(page("https://shop.test/checkout", "Checkout | Demo Shop", elements), furniture);
+    assert.equal(text, "Checkout. page: checkout. Place order");
   });
 
   it("drops numeric path segments and copes with a bad URL", () => {
@@ -161,5 +184,32 @@ describe("classifyPages", () => {
       });
       assert.equal(result, null);
     });
+  });
+});
+
+describe("siteFurniture", () => {
+  const sitePage = (url, title, labels) => page(url, title, labels.map((t) => el("a", t)));
+
+  it("finds the title pieces and element labels on at least half of a site's pages", () => {
+    const furniture = siteFurniture([
+      sitePage("https://shop.test/a", "Login | Shop", ["Home", "Cart", "Log in"]),
+      sitePage("https://shop.test/b", "Cart | Shop", ["Home", "Cart", "Checkout"]),
+      sitePage("https://shop.test/c", "Shop. Search", ["Home", "Results"]),
+      sitePage("https://shop.test/d", "About | Shop", ["Home", "Team"]),
+    ]).get("shop.test");
+    assert.deepEqual([...furniture.titleParts], ["shop"]);
+    assert.deepEqual([...furniture.elementLabels].sort(), ["Cart", "Home"]);
+  });
+
+  it("keeps sites apart and says nothing about a site with too few pages to compare", () => {
+    const furniture = siteFurniture([
+      sitePage("https://a.test/1", "A", ["Home"]),
+      sitePage("https://a.test/2", "A", ["Home"]),
+      sitePage("https://b.test/1", "B", ["Home"]),
+      sitePage("https://b.test/2", "B", ["Menu"]),
+      sitePage("https://b.test/3", "B", ["Menu"]),
+    ]);
+    assert.equal(furniture.has("a.test"), false);
+    assert.deepEqual([...furniture.get("b.test").elementLabels], ["Menu"]);
   });
 });
